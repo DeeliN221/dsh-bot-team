@@ -16,6 +16,7 @@ import { currentConversationId, conversationIdOf, isCurrentMemberSession } from 
 import { collectNativeConversationBlockers, nativeConversationCapability } from './native-activity.js';
 import { openPluginStorageDomain } from './storage-layout.js';
 import { CHAT_DISPLAY_SETTINGS_KEY, isChatDisplaySettings, normalizeChatDisplaySettings } from './chat-settings.js';
+import { DEFAULT_GROUP_SETTINGS, groupSettingsKey, isGroupSettings, normalizeGroupSettings, readGroupSettings } from './group-settings.js';
 import { Personas } from './personas.js';
 import { AgentPool } from './agents.js';
 import { BackgroundInteractions } from './background-interactions.js';
@@ -1146,6 +1147,8 @@ export class BotTeamService {
         return this.updateGroup(input);
       case 'group.workspace.set':
         return this.setGroupWorkspace(input);
+      case 'group.settings.update':
+        return this.updateGroupSettings(input);
       case 'group.delete':
         return this.deleteGroup(input);
       case 'group.reorder':
@@ -1234,6 +1237,27 @@ export class BotTeamService {
       this.bus.emit(group.groupId, { type: 'settings.updated', chatDisplaySettings: next });
     }
     return { chatDisplaySettings: next };
+  }
+
+  /** Per-group chat behavior preferences (`group-settings:<groupId>`). */
+  getGroupSettings(groupId) {
+    return readGroupSettings(this.repo, groupId);
+  }
+
+  async updateGroupSettings({ groupId, settings }) {
+    const group = this.repo.getGroup(String(groupId || ''));
+    if (!group) throw new ServiceError('not-found', '群不存在');
+    if (isDirectGroup(group)) {
+      // A direct chat always targets its single bot; the switch cannot apply.
+      throw new ServiceError('invalid-input', '单聊固定派发给唯一 Bot，不需要「不 @ 时全员应答」');
+    }
+    if (!isGroupSettings(settings)) {
+      throw new ServiceError('invalid-input', '群设置无效：replyAllWithoutMention 须为布尔值');
+    }
+    const next = normalizeGroupSettings(settings);
+    await this.repo.putMeta(groupSettingsKey(group.groupId), next);
+    this.bus.emit(group.groupId, { type: 'settings.updated', groupId: group.groupId, groupSettings: next });
+    return { groupId: group.groupId, groupSettings: next };
   }
 
   isTaskReady(task) {

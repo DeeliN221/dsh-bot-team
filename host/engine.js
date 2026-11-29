@@ -30,6 +30,7 @@ import { DiscussionRunner } from './discussion-runner.js';
 import { isDiscussionActive } from './discussion-flow.js';
 import { LastRequestMetrics } from './message-metrics.js';
 import { currentConversationId, conversationFloor, conversationIdOf, isCurrentMemberSession } from './conversations.js';
+import { readGroupSettings } from './group-settings.js';
 
 const sameConversation = (left, right) => (left ?? null) === (right ?? null);
 const executionSeq = (value) => Number.isSafeInteger(value) && value >= 0;
@@ -656,6 +657,31 @@ export class Engine {
     throw error;
   }
 
+  /**
+   * Members one human message dispatches to. Explicit @mentions always win and
+   * behave exactly as before. When the message carries no mention at all, the
+   * group's `replyAllWithoutMention` mode (default ON since 2026-11-30) addresses
+   * every enabled bot member; a group can switch it off to keep the historical
+   * "an unmentioned message dispatches to nobody" behavior.
+   */
+  dispatchTargets(groupId, mentions) {
+    const targets = [];
+    for (const membershipId of mentions) {
+      const member = this.repo.getMember(membershipId);
+      if (!member || member.groupId !== groupId || member.enabled === false) continue;
+      if (!this.repo.getBot(member.botId)) continue;
+      if (!targets.some((candidate) => candidate.membershipId === member.membershipId)) targets.push(member);
+    }
+    if (targets.length === 0 && mentions.length === 0 && readGroupSettings(this.repo, groupId).replyAllWithoutMention) {
+      for (const member of this.repo.membersOf(groupId)) {
+        if (member.enabled === false) continue;
+        if (!this.repo.getBot(member.botId)) continue;
+        targets.push(member);
+      }
+    }
+    return targets;
+  }
+
   postHumanMessage({ groupId, text, mentions = [], author, replyTo, attachments, humanInput = true, expectedConversationId }) {
     const conversationId = this.admitConversation(groupId, expectedConversationId);
     const group = this.repo.getGroup(groupId);
@@ -683,13 +709,7 @@ export class Engine {
     });
     this.bus.emit(groupId, { type: 'message.added', message });
 
-    const targets = [];
-    for (const membershipId of mentions) {
-      const member = this.repo.getMember(membershipId);
-      if (!member || member.groupId !== groupId || member.enabled === false) continue;
-      if (!this.repo.getBot(member.botId)) continue;
-      if (!targets.some((candidate) => candidate.membershipId === member.membershipId)) targets.push(member);
-    }
+    const targets = this.dispatchTargets(groupId, mentions);
     if (targets.length > 0) this.assertQuota(groupId);
     for (const member of targets) {
       this.queue.push({
