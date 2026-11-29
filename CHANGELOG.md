@@ -4,6 +4,14 @@
 
 `1.x` 按源码升版归档，已提交的版本链接到首次写入该版本号的 Git 提交，包含上一版本边界之后的改动；之后尚未升版的内容列入「未发布」。日期为源码升版日期，不代表 npm 发布时间。`0.x` 沿用早期文档的内部迭代编号，与当时包清单中的 `0.1.0` 分开记录；M0–M4 是开发里程碑，不推断为额外版本。
 
+## [1.3.2](https://github.com/DeeliN221/dsh-bot-team) — 2026-11-30
+
+### 变更
+
+- **群聊默认「不 @ 也全员应答」**（用户 2026-11-30 要求）：人类消息不带任何 @mention 时，派发给群内**全部 enabled 且有 bot 的成员**；显式 @ 仍然优先且行为不变，单聊不受影响。
+- 新增群级设置记录 `group-settings:<groupId>`（`host/group-settings.js`），字段 `replyAllWithoutMention`，默认 `true`；可通过 `updateGroupSettings` 关掉以恢复「不 @ 则不派发」的历史行为。
+- 新增 `test/group-reply-all.test.js`：默认全员、@ 优先、关闭后静默、禁用与无 bot 成员不参与、重复 @ 去重、缺记录回落默认。
+
 ## [1.3.1](https://github.com/shper/dsh-bot-team/commit/a511bbafefbcf05f2803ebfc2f592cbe221665eb) — 2026-11-25
 
 ### 新增
