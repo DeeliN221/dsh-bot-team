@@ -759,6 +759,10 @@ export async function openRepository(ctx, logger, openDomain = spec => ctx.stora
       await domain.table('meta').put(key, value);
       meta.set(key, value);
     },
+    async deleteMeta(key) {
+      await domain.table('meta').delete(key);
+      meta.delete(key);
+    },
     async clearGroupContent(groupId) {
       const memberList = repo.membersOf(groupId);
       for (const member of memberList) await repo.deleteMember(member.membershipId);
