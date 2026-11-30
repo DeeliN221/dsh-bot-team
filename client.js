@@ -5551,6 +5551,182 @@ button.bt-discussion-tip:hover .bt-discussion-tip-text { color: var(--bt-text-2)
   .bt-root .bt-cursor, .bt-root .bt-typing-dot, .bt-root .bt-menu, .bt-root .bt-msg-menu, .bt-root .bt-msg-flash .bt-bubble { animation: none !important; }
   .bt-root .bt-sidebar { transition: none !important; }
 }
+
+/* ── WeChat-style chat on phones (≤760px) ───────────────────────────────
+   The brief is WeChat: one continuous ground, bubbles with tails, a
+   centered header, and a single-row composer. Desktop keeps its layout. */
+.bt-root .bt-back-btn { display: none; }
+
+@media (max-width: 760px) {
+  .bt-root.bt-page,
+  .bt-chat-view { background: light-dark(#ededed, #111111) !important; }
+
+  /* The shell reserves a 48px strip above plugin pages for its sidebar
+     opener. Paint that strip with the chat ground so the page reads as one
+     surface; the content below keeps its original offset. */
+  .bt-chat-view {
+    margin-top: -48px !important;
+    height: calc(100% + 48px) !important;
+    padding-top: 48px !important;
+    box-sizing: border-box !important;
+  }
+
+  /* header */
+  .bt-root .bt-chat-header {
+    position: relative !important;
+    align-items: center !important;
+    justify-content: center !important;
+    min-height: 48px !important;
+    padding: 0 8px !important;
+    background: transparent !important;
+    border-bottom: 0 !important;
+    box-shadow: none !important;
+  }
+  .bt-root .bt-header-avatar { display: none !important; }
+  .bt-root .bt-back-btn {
+    display: inline-flex !important;
+    align-items: center !important;
+    justify-content: center !important;
+    position: absolute !important;
+    left: 2px !important;
+    top: 50% !important;
+    transform: translateY(-50%) !important;
+    width: 40px !important;
+    height: 40px !important;
+    padding: 0 !important;
+    border: 0 !important;
+    background: transparent !important;
+    color: light-dark(#111111, #ededed) !important;
+    cursor: pointer;
+  }
+  .bt-root .bt-chat-head-main {
+    position: absolute !important;
+    inset: 0 56px !important;
+    display: flex !important;
+    flex-direction: column !important;
+    justify-content: center !important;
+    align-items: center !important;
+    pointer-events: none;
+  }
+  .bt-root .bt-chat-title-row { justify-content: center !important; gap: 6px !important; max-width: 100%; }
+  .bt-root .bt-chat-title { font-size: 17px !important; font-weight: 500 !important; color: light-dark(#111111, #ededed) !important; }
+  .bt-root .bt-chat-topic { display: none !important; }
+  .bt-root .bt-header-actions { position: absolute !important; right: 2px !important; top: 0 !important; height: 100% !important; align-items: center !important; gap: 0 !important; }
+  .bt-root .bt-header-actions .bt-header-btn,
+  .bt-root .bt-header-actions .bt-right-toggle { display: none !important; }
+  .bt-root .bt-header-actions button {
+    background: transparent !important;
+    border: 0 !important;
+    box-shadow: none !important;
+    color: light-dark(#111111, #ededed) !important;
+    width: 40px !important;
+    height: 40px !important;
+  }
+
+  /* timeline */
+  .bt-root .bt-timeline { padding: 10px 12px 18px !important; }
+  .bt-root .bt-msg { margin-bottom: 14px !important; }
+  .bt-root .bt-msg-avatar { width: 40px !important; flex: 0 0 40px !important; }
+  .bt-root .bt-msg-avatar > * { width: 40px !important; height: 40px !important; border-radius: 4px !important; }
+  .bt-root .bt-msg-main { max-width: 76% !important; }
+  .bt-root .bt-msg-head {
+    align-self: stretch !important;
+    max-width: 100% !important;
+    margin: 0 4px 5px !important;
+    font-size: 12px !important;
+    color: light-dark(#7d7d7d, #8a8a8a) !important;
+  }
+  .bt-root .bt-msg-head > span { max-width: 100% !important; flex: 0 1 auto !important; }
+  .bt-root .bt-msg-dot { display: none !important; }
+  .bt-root .bt-msg-head .bt-msg-signature { display: none !important; }
+  .bt-root .bt-bubble {
+    position: relative;
+    border: 0 !important;
+    border-radius: 6px !important;
+    box-shadow: none !important;
+    padding: 9px 12px !important;
+  }
+  .bt-root .bt-msg[data-own='true'] .bt-bubble { background: light-dark(#95ec69, #3eb573) !important; color: light-dark(#111111, #ffffff) !important; }
+  .bt-root .bt-msg[data-own='false'] .bt-bubble { background: light-dark(#ffffff, #2c2c2c) !important; color: light-dark(#111111, #e6e6e6) !important; }
+  .bt-root .bt-bubble::after {
+    content: '';
+    position: absolute;
+    top: 13px;
+    width: 0;
+    height: 0;
+    border: 5px solid transparent;
+  }
+  .bt-root .bt-msg[data-own='false'] .bt-bubble::after { left: -9px; border-right-color: light-dark(#ffffff, #2c2c2c); }
+  .bt-root .bt-msg[data-own='true'] .bt-bubble::after { right: -9px; border-left-color: light-dark(#95ec69, #3eb573); }
+  .bt-root .bt-bubble .bt-rich { font-size: 16px !important; line-height: 1.45 !important; }
+  .bt-root .bt-msg-actions { display: none !important; }
+  .bt-root .bt-msg-footer { margin-top: 4px !important; gap: 4px !important; }
+  .bt-root .bt-msg-footer > span { display: none !important; }
+  .bt-root .bt-msg[data-own='true'] .bt-msg-footer { justify-content: flex-end !important; }
+  .bt-root .bt-time-divider { margin: 16px 0 10px !important; font-size: 12px !important; color: light-dark(#9a9a9a, #6f6f6f) !important; }
+  .bt-root .bt-conversation-divider { display: none !important; }
+
+  /* composer */
+  .bt-root .bt-composer-wrap {
+    padding: 6px 8px calc(6px + env(safe-area-inset-bottom)) !important;
+    background: light-dark(#f7f7f7, #1e1e1e) !important;
+    border-top: 0 !important;
+    box-shadow: none !important;
+  }
+  .bt-root .bt-composer {
+    display: flex !important;
+    flex-wrap: wrap !important;
+    align-items: flex-end !important;
+    gap: 8px !important;
+    padding: 0 !important;
+    background: transparent !important;
+    border: 0 !important;
+    border-radius: 0 !important;
+    box-shadow: none !important;
+  }
+  .bt-root .bt-composer-foot { display: contents !important; }
+  .bt-root .bt-composer > .bt-reply-bar,
+  .bt-root .bt-composer > .bt-draft-attachments,
+  .bt-root .bt-composer > .bt-draft-conversation-warning { flex: 0 0 100% !important; order: 0 !important; }
+  .bt-root .bt-project-workspace { display: none !important; }
+  .bt-root .bt-composer-input {
+    order: 2 !important;
+    flex: 1 1 0 !important;
+    min-width: 0 !important;
+    height: 38px !important;
+    min-height: 38px !important;
+    max-height: 132px !important;
+    padding: 9px 12px !important;
+    background: light-dark(#ffffff, #292929) !important;
+    border: 0 !important;
+    border-radius: 6px !important;
+    color: light-dark(#111111, #e6e6e6) !important;
+    font-size: 16px !important;
+    line-height: 1.4 !important;
+    resize: none !important;
+  }
+  .bt-root .bt-add-btn {
+    order: 1 !important;
+    width: 34px !important;
+    height: 34px !important;
+    border: 0 !important;
+    background: transparent !important;
+    color: light-dark(#111111, #e6e6e6) !important;
+  }
+  .bt-root .bt-send-btn {
+    order: 3 !important;
+    height: 34px !important;
+    padding: 0 14px !important;
+    border-radius: 6px !important;
+    border: 0 !important;
+    background: light-dark(#07c160, #3eb573) !important;
+    color: #ffffff !important;
+  }
+  .bt-root .bt-send-btn:disabled { background: light-dark(#07c160, #3eb573) !important; color: #ffffff !important; opacity: .42; }
+  .bt-root .bt-composer-hint { display: none !important; }
+  .bt-root .bt-composer .bt-tool-btn:not(.bt-tool-danger) { display: none !important; }
+  .bt-root .bt-composer .bt-tool-danger { flex: 0 0 100% !important; order: 0 !important; }
+}
 `;
 
     // ── helpers ───────────────────────────────────────────────────────────
@@ -10111,8 +10287,8 @@ button.bt-discussion-tip:hover .bt-discussion-tip-text { color: var(--bt-text-2)
           !mine && groupStart
             ? h(
                 'div',
-                { style: S.msgHead },
-                h('span', { style: { width: 6, height: 6, borderRadius: '50%', background: color, flex: '0 0 auto' } }),
+                { className: 'bt-msg-head', style: S.msgHead },
+                h('span', { className: 'bt-msg-dot', style: { width: 6, height: 6, borderRadius: '50%', background: color, flex: '0 0 auto' } }),
                 h('span', { style: signature ? { ...S.msgAuthor, flexShrink: 0, maxWidth: '50%' } : S.msgAuthor, raw: true }, name),
                 signature ? h('span', { className: 'bt-msg-signature', style: S.msgSignature, title: signature, raw: true }, signature) : null,
                 streaming ? h('span', { style: S.typingLabel }, '正在输入') : null,
@@ -11567,6 +11743,7 @@ button.bt-discussion-tip:hover .bt-discussion-tip-text { color: var(--bt-text-2)
             : null,
           h('textarea', {
             ref: textareaRef,
+            className: 'bt-composer-input',
             style: S.textarea,
             value: text,
             placeholder: isDirect ? uiT('给 {title} 发消息…', { title: group.title }) : uiT('输入消息，@ 成员派活…'),
@@ -11576,7 +11753,7 @@ button.bt-discussion-tip:hover .bt-discussion-tip-text { color: var(--bt-text-2)
           }),
           h(
             'div',
-            { style: S.composerFoot },
+            { className: 'bt-composer-foot', style: S.composerFoot },
             h(
               'button',
               {
@@ -11627,7 +11804,7 @@ button.bt-discussion-tip:hover .bt-discussion-tip-text { color: var(--bt-text-2)
                   pluralUi('1 个 Bot 正在回复 · 停止', '{count} 个 Bot 正在回复 · 停止', running.length),
                 )
               : null,
-            h('span', { style: S.composerHint }, hint),
+            h('span', { className: 'bt-composer-hint', style: S.composerHint }, hint),
             h(
               'button',
               {
@@ -13935,16 +14112,35 @@ button.bt-discussion-tip:hover .bt-discussion-tip-text { color: var(--bt-text-2)
                   h(
                     'div',
                     { className: 'bt-chat-header', style: S.chatHeader },
-                    activeIsDirect
-                      ? h(Avatar, { bot: activeDirectBot, name: activeDirectBot ? activeDirectBot.name : activeGroup.title, size: 42 })
-                      : h(GroupAvatar, { group: activeGroup, size: 42 }),
+                    h(
+                      'button',
+                      {
+                        type: 'button',
+                        className: 'bt-back-btn',
+                        'aria-label': uiT('返回'),
+                        title: uiT('返回'),
+                        onClick: () => { try { appCtx && appCtx.layout && appCtx.layout.toggleSidebar && appCtx.layout.toggleSidebar(); } catch { /* shell without a sidebar */ } },
+                      },
+                      h(
+                        'svg',
+                        { width: 24, height: 24, viewBox: '0 0 24 24', fill: 'none', stroke: 'currentColor', strokeWidth: 2, strokeLinecap: 'round', strokeLinejoin: 'round', 'aria-hidden': true, focusable: false },
+                        h('path', { d: 'M15 5l-7 7 7 7' }),
+                      ),
+                    ),
+                    h(
+                      'span',
+                      { className: 'bt-header-avatar', 'aria-hidden': true },
+                      activeIsDirect
+                        ? h(Avatar, { bot: activeDirectBot, name: activeDirectBot ? activeDirectBot.name : activeGroup.title, size: 42 })
+                        : h(GroupAvatar, { group: activeGroup, size: 42 }),
+                    ),
                     h(
                       'div',
-                      { style: { flex: 1, minWidth: 0 } },
+                      { className: 'bt-chat-head-main', style: { flex: 1, minWidth: 0 } },
                       h(
                         'div',
-                        { style: S.chatTitleRow },
-                        h('div', { style: S.chatTitle, title: activeGroup.title, raw: true }, activeGroup.title),
+                        { className: 'bt-chat-title-row', style: S.chatTitleRow },
+                        h('div', { className: 'bt-chat-title', style: S.chatTitle, title: activeGroup.title, raw: true }, activeGroup.title),
                         runningMembers.length > 0
                           ? h(
                               'span',
@@ -13954,17 +14150,17 @@ button.bt-discussion-tip:hover .bt-discussion-tip-text { color: var(--bt-text-2)
                             )
                           : null,
                       ),
-                      h('div', { style: S.chatTopic, title: headerSubtitle, raw: true }, headerSubtitle),
+                      h('div', { className: 'bt-chat-topic', title: headerSubtitle, raw: true }, headerSubtitle),
                     ),
                     h(
                       'div',
-                      { style: S.headerActions },
+                      { className: 'bt-header-actions', style: S.headerActions },
                       activeIsDirect
                         ? h(
                             'button',
                             {
                               type: 'button',
-                              className: 'bt-header-btn',
+                              className: 'bt-header-btn bt-edit-bot-btn',
                               style: S.headerBtn,
                               onClick: () => activeDirectBot && openBotEdit(activeDirectBot),
                               title: '编辑这个 Bot',
