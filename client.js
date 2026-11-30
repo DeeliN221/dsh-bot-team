@@ -5555,7 +5555,8 @@ button.bt-discussion-tip:hover .bt-discussion-tip-text { color: var(--bt-text-2)
 /* ── WeChat-style chat on phones (≤760px) ───────────────────────────────
    The brief is WeChat: one continuous ground, bubbles with tails, a
    centered header, and a single-row composer. Desktop keeps its layout. */
-.bt-root .bt-back-btn { display: none; }
+.bt-root .bt-back-btn,
+.bt-root .bt-chat-count { display: none; }
 
 @media (max-width: 760px) {
   .bt-root.bt-page,
@@ -5610,6 +5611,7 @@ button.bt-discussion-tip:hover .bt-discussion-tip-text { color: var(--bt-text-2)
   }
   .bt-root .bt-chat-title-row { justify-content: center !important; gap: 6px !important; max-width: 100%; }
   .bt-root .bt-chat-title { font-size: 17px !important; font-weight: 500 !important; color: light-dark(#111111, #ededed) !important; }
+  .bt-root .bt-chat-count { display: inline !important; font-size: 17px !important; font-weight: 400 !important; color: light-dark(#111111, #ededed) !important; opacity: .75; }
   .bt-root .bt-chat-topic { display: none !important; }
   .bt-root .bt-header-actions { position: absolute !important; right: 2px !important; top: 0 !important; height: 100% !important; align-items: center !important; gap: 0 !important; }
   .bt-root .bt-header-actions .bt-header-btn,
@@ -6475,7 +6477,11 @@ button.bt-discussion-tip:hover .bt-discussion-tip-text { color: var(--bt-text-2)
       const today = new Date(now.getFullYear(), now.getMonth(), now.getDate());
       const target = new Date(date.getFullYear(), date.getMonth(), date.getDate());
       const days = Math.round((today.getTime() - target.getTime()) / 86400000);
-      if (days === 0) return isEnglishUi() ? `Today ${clock}` : `今天 ${clock}`;
+      if (days === 0) {
+        const phone = typeof window !== 'undefined' && typeof window.matchMedia === 'function' && window.matchMedia('(max-width: 760px)').matches;
+        if (phone) return clock;
+        return isEnglishUi() ? `Today ${clock}` : `今天 ${clock}`;
+      }
       if (days === 1) return isEnglishUi() ? `Yesterday ${clock}` : `昨天 ${clock}`;
       if (isEnglishUi()) {
         const monthDay = date.toLocaleDateString('en-US', { month: 'short', day: 'numeric' });
@@ -14141,6 +14147,9 @@ button.bt-discussion-tip:hover .bt-discussion-tip-text { color: var(--bt-text-2)
                         'div',
                         { className: 'bt-chat-title-row', style: S.chatTitleRow },
                         h('div', { className: 'bt-chat-title', style: S.chatTitle, title: activeGroup.title, raw: true }, activeGroup.title),
+                        !activeIsDirect && members.length > 0
+                          ? h('span', { className: 'bt-chat-count' }, '(' + members.length + ')')
+                          : null,
                         runningMembers.length > 0
                           ? h(
                               'span',
