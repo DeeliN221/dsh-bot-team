@@ -4,6 +4,32 @@
 
 `1.x` 按源码升版归档，已提交的版本链接到首次写入该版本号的 Git 提交，包含上一版本边界之后的改动；之后尚未升版的内容列入「未发布」。日期为源码升版日期，不代表 npm 发布时间。`0.x` 沿用早期文档的内部迭代编号，与当时包清单中的 `0.1.0` 分开记录；M0–M4 是开发里程碑，不推断为额外版本。
 
+## [1.3.2](https://github.com/DeeliN221/dsh-bot-team) — 2026-11-30
+
+### 变更
+
+- **群聊默认「不 @ 也全员应答」**（用户 2026-11-30 要求）：人类消息不带任何 @mention 时，派发给群内**全部 enabled 且有 bot 的成员**；显式 @ 仍然优先且行为不变，单聊不受影响。
+- 新增群级设置记录 `group-settings:<groupId>`（`host/group-settings.js`），字段 `replyAllWithoutMention`，默认 `true`；可通过 `updateGroupSettings` 关掉以恢复「不 @ 则不派发」的历史行为。
+- 新增 `test/group-reply-all.test.js`：默认全员、@ 优先、关闭后静默、禁用与无 bot 成员不参与、重复 @ 去重、缺记录回落默认。
+
+## [1.3.1](https://github.com/shper/dsh-bot-team/commit/a511bbafefbcf05f2803ebfc2f592cbe221665eb) — 2026-11-25
+
+### 新增
+
+- Host 发布只读 `botTeamIdentity` 服务：按持久成员绑定返回当前、历史（轮换/停用/移除后仍保留原角色）或经创建关系验证的原生子代理身份（`botId/membershipId/groupId/conversationId` + `current/historical`），供部署策略插件按 Bot 授权；Bot 会话不再回退到共享工作目录策略。
+- 新增 `resultMode: final` 简洁结果模式：只投影已证实最终答案，优先尊重原生 `textSignature` 的 `phase`，中间步骤、流式正文与内部 commentary 不进入群消息；无最终答案时正文为空，只保留状态/错误/审批。默认 `full` 保持 1.3.0 行为。
+- 会话轮换或归档后，已提交作业的迟到结果按持久 sessionBinding 写回原会话并标记 `meta.lateDelivery`；内存作业结束后，旧会话由任务中心投递的全新回报回合同样投影到原会话，重复 receipt/turn 不重复建消息。
+- Bot 通过原生 `present` 交付的文件进入群消息附件，可下载；复用原生附件存储，不新增文件卡片。
+- 新增 `defaultLanding: bot-team` 配置：启用后日常默认落到 Bot Team 最近聊天，宿主侧栏启动收起并在进入项目时展开；未启用保持宿主原生落点与侧栏行为。
+- 新增宿主侧栏「智能体团队」区域（`sidebar.teams` 槽）：单聊 Bot 与群聊连同分组直接渲染在左侧栏，行高 32px、标题 14px，分组头可折叠（实心三角），折叠成 56px 栏时退化为头像轨；点条目在主区域打开对应聊天，和点开工作区会话一致。移动端抽屉里点完条目会自动收起，露出刚打开的聊天。Bot 管理 / 新建 Bot / 新建群 / 新建分组收进列表头图标，「在页面中管理」与「Bot Team 设置」放在页脚，默认路径上不再整页展示管理面板。宿主未声明该槽时（旧版 ui-sidebar）行为完全不变：面板仍是整页布局。
+- 侧栏列表接管时，页面只渲染会话：页内左栏与欢迎页的「打开导航」按钮一并隐藏，避免出现第二份列表；「在页面中管理」可临时切回整页布局，点任意聊天即回到侧栏模式。
+
+### 调整与修复
+
+- `package.json` 版本升至 1.3.1；集成测试改为读取 `PLUGIN_INFO.version`，不再硬编码版本号。
+- 子代理谱系预热改按 DSH 0.2.3 真实契约读取：`ctx.subagents.listDescendants` 返回目录行数组（非 `{children}`），在线 Agent 通过 `AgentRegistry.list()` 枚举；`Agent` 只保证 `id`，不暴露 `parentAgent`/`projections`，目录投影仅保留给显式投影的宿主与测试替身。
+- 新增顾问身份、结果投影、文件交付文档（`docs/advisor-identity.md`）。
+
 ## 1.3.0 — 2026-10-28
 
 ### 新增
