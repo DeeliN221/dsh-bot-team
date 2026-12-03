@@ -1,9 +1,12 @@
 /**
  * Bot Team Client half (plain JS, loaded through window.__ModuleLoader__).
  *
- * Registers a sidebar entry and one full page in the keyed `main` slot
- * (the same mechanism the shipped Plugin Manager page uses). The page talks to
- * the Host through the authenticated exact Fetch routes under /api/bot-team.*:
+ * Registers one full page in the keyed `main` slot (the same mechanism the
+ * shipped Plugin Manager page uses), its `sidebar.panellist` icon, and — when
+ * the host shell declares it — the `sidebar.teams` occupant: the 智能体团队 tab's
+ * chat list, rendered in the sidebar column while the page supplies the
+ * conversation. The page talks to the Host through the authenticated exact
+ * Fetch routes under /api/bot-team.*:
  *   GET  bootstrap / messages / events(SSE) / file
  *   POST action
  *
@@ -152,6 +155,7 @@ window.__ModuleLoader__.load({
       action: '/api/bot-team.action',
       file: '/api/bot-team.file',
       upload: '/api/bot-team.upload',
+      attachment: '/api/bot-team.attachment',
       skills: '/api/bot-team.skills',
       exportPdf: '/api/bot-team.export.pdf',
     };
@@ -442,6 +446,63 @@ window.__ModuleLoader__.load({
         unit += 1;
       }
       return (amount >= 10 ? Math.round(amount) : amount.toFixed(1)) + ' ' + units[unit];
+    }
+
+    /**
+     * Accessible name for one message attachment; the download state decides
+     * whether the trailing fact reads as a link action or a read-only note.
+     * @param attachment - stored attachment reference ({ name, bytes }).
+     * @param downloadable - whether the chip links to the Host download route.
+     * @returns screen-reader label carrying name, size and the fact.
+     */
+    function attachmentLabel(attachment, downloadable = false) {
+      const name = attachment && attachment.name ? String(attachment.name) : uiT('附件');
+      return [name, formatFileSize(attachment && attachment.bytes), uiT(downloadable ? '下载附件' : '只读附件')]
+        .filter(Boolean)
+        .join(' · ');
+    }
+
+    /**
+     * Same-origin download URL for one stored message attachment. The Host
+     * streams the original bytes with `Content-Disposition: attachment`; no
+     * other browser-reachable source carries them.
+     * @param endpoint - attachment route path.
+     * @param params - owning group, stored reference and display facts.
+     * @returns the URL, or '' when the reference cannot be addressed.
+     */
+    function attachmentDownloadUrl(endpoint, params) {
+      if (typeof endpoint !== 'string' || !endpoint) return '';
+      const source = params || {};
+      const attachmentId = typeof source.attachmentId === 'string' ? source.attachmentId : '';
+      const groupId = typeof source.groupId === 'string' ? source.groupId : '';
+      if (!attachmentId || !groupId) return '';
+      const bytes = Number.isSafeInteger(source.bytes) && source.bytes >= 0 ? source.bytes : 0;
+      return `${endpoint}?groupId=${encodeURIComponent(groupId)}`
+        + `&attachmentId=${encodeURIComponent(attachmentId)}`
+        + `&name=${encodeURIComponent(String(source.name || 'attachment'))}`
+        + `&bytes=${encodeURIComponent(String(bytes))}`;
+    }
+
+    /**
+     * Save one attachment through the shell's file-action service, falling
+     * back to the anchor's own same-origin download when that service is
+     * absent or refuses.
+     * @param event - activating click/keyboard event.
+     * @param href - attachment download URL.
+     * @param name - original file name for the save dialog.
+     */
+    function saveAttachment(event, href, name) {
+      const actions = appCtx && typeof appCtx.get === 'function' ? appCtx.get('fileActions') : null;
+      if (!actions || typeof actions.save !== 'function') return; // <a download> handles it
+      if (event && typeof event.preventDefault === 'function') event.preventDefault();
+      const fallback = () => {
+        if (typeof window !== 'undefined' && window.location) window.location.assign(href);
+      };
+      try {
+        Promise.resolve(actions.save({ url: href, name }, 'download')).catch(fallback);
+      } catch {
+        fallback();
+      }
     }
 
     /** The / menu only opens on a whitespace-bounded token under the caret. */
@@ -1560,6 +1621,8 @@ window.__ModuleLoader__.load({
       "选填，显示在聊天消息的名字后面，最多 120 字。": "Optional; shown after the name in chat messages. Up to 120 characters.",
       "例如：领航员 / Navigator 🧭": "e.g. Navigator 🧭",
       "消息": "Message",
+      "消息附件": "Message attachments",
+      "下载附件": "Download attachment",
       "消息操作": "Message actions",
       "消息设置": "Message settings",
       "消息信息显示预览": "Message info display preview",
@@ -2100,6 +2163,134 @@ window.__ModuleLoader__.load({
       }
     }
 
+    // ── host shell navigation defaults ────────────────────────────────────
+    // The shell's central-panel selection is transient: a fresh page load starts
+    // on the Conversation, so Bot Team claims the daily landing itself and keeps
+    // the user's own last pick as the only veto. Nothing here writes Host state.
+    const HOST_PANEL_KEY = 'bot-team.host.panel';
+
+    function readHostPanelChoice() {
+      try {
+        const storage = typeof window !== 'undefined' ? window.localStorage : null;
+        const raw = storage ? storage.getItem(HOST_PANEL_KEY) : null;
+        return typeof raw === 'string' ? raw : '';
+      } catch {
+        return '';
+      }
+    }
+
+    function persistHostPanelChoice(panelId) {
+      try {
+        const storage = typeof window !== 'undefined' ? window.localStorage : null;
+        if (storage) storage.setItem(HOST_PANEL_KEY, typeof panelId === 'string' ? panelId : '');
+      } catch {
+        /* storage can be unavailable; the boot default still applies this session */
+      }
+    }
+
+    /**
+     * Central panel the plugin opens on a fresh page load. A remembered foreign
+     * panel is the user's explicit choice: leave the shell alone instead of
+     * reclaiming it. Only a panel that is no longer installed loses that veto.
+     * @param remembered - last explicitly selected panel id ('' = never picked).
+     * @param installed - main-slot keys currently registered by every plugin.
+     * @param pageKey - this plugin's page key.
+     * @returns the page key to select, or null to keep the shell's own default.
+     */
+    function bootPanelChoice(remembered, installed, pageKey) {
+      if (!Array.isArray(installed) || !installed.includes(pageKey)) return null;
+      if (remembered && remembered !== pageKey && installed.includes(remembered)) return null;
+      return pageKey;
+    }
+
+    // The shell auto-collapses its sidebar below this frame width (ui-layout's
+    // SIDEBAR_AUTO_COLLAPSE); the plugin never argues with the responsive default.
+    const HOST_SIDEBAR_AUTO_COLLAPSE = 1024;
+
+    const workspaceIdOf = (workspace) => (workspace && workspace.workspaceId) || '';
+
+    /**
+     * Project (Workspace) the central panel currently sits in, or null for the
+     * daily Bot Team page and for Sessions outside every registered project.
+     * @param list - Session list snapshot (`retainedBy.mainView` marks the shown Session).
+     * @param workspaces - Workspace snapshot with membership and paths.
+     * @returns the owning Workspace id as a string, or null.
+     */
+    function activeProjectId(list, workspaces) {
+      if (!list || !workspaces || !Array.isArray(workspaces.items)) return null;
+      const byId = list.byId && typeof list.byId === 'object' ? list.byId : {};
+      for (const id of Array.isArray(list.ids) ? list.ids : []) {
+        const summary = byId[id];
+        if (!summary || !summary.retainedBy || !(summary.retainedBy.mainView > 0)) continue;
+        const owner = workspaces.items.find((workspace) => Array.isArray(workspace.sessionIds) && workspace.sessionIds.includes(id))
+          || workspaces.items.find((workspace) => !!workspace.path && workspace.path === summary.cwd);
+        return owner ? String(workspaceIdOf(owner)) : null;
+      }
+      return null;
+    }
+
+    /**
+     * One host-shell decision for the Bot Team daily flow. Boot lands collapsed;
+     * entering a different project expands once; a manual collapse afterwards
+     * stands until the user enters another project.
+     * @param state - bootstrapped flag plus the project last entered.
+     * @param event - boot, panel change, or Session-selection change.
+     * @returns the next state and the sidebar action, or null for no action.
+     */
+    function nextHostNav(state, event) {
+      const current = state || { bootstrapped: false, projectId: null };
+      if (!event) return { state: current, action: null };
+      const narrow = event.narrow === true;
+      // Unknown shell state (no frame painted yet) never triggers an action.
+      const collapsed = typeof event.collapsed === 'boolean' ? event.collapsed : null;
+      if (event.kind === 'boot') {
+        if (current.bootstrapped || collapsed === null) return { state: current, action: null };
+        return {
+          state: { ...current, bootstrapped: true },
+          action: !narrow && !collapsed ? 'collapse' : null,
+        };
+      }
+      if (collapsed === null) return { state: current, action: null };
+      if (event.kind === 'selection') {
+        const projectId = typeof event.projectId === 'string' && event.projectId ? event.projectId : null;
+        const entered = projectId !== null && projectId !== current.projectId;
+        return {
+          state: { ...current, projectId },
+          action: current.bootstrapped && entered && !narrow && collapsed ? 'expand' : null,
+        };
+      }
+      if (event.kind === 'panel') {
+        // Returning to the daily page folds the tree the same way a fresh start does.
+        return {
+          state: current,
+          action: event.panelId === event.pageKey && !narrow && !collapsed ? 'collapse' : null,
+        };
+      }
+      return { state: current, action: null };
+    }
+
+    /** Bound state machine of {@link nextHostNav}: the environment lives in `host`. */
+    function createHostNavController(host) {
+      let state = { bootstrapped: false, projectId: null };
+      const dispatch = (event) => {
+        const decision = nextHostNav(state, event);
+        state = decision.state;
+        if (decision.action === 'collapse') host.collapse();
+        else if (decision.action === 'expand') host.expand();
+        return decision.action;
+      };
+      return {
+        state: () => state,
+        boot: () => dispatch({ kind: 'boot', collapsed: host.readCollapsed(), narrow: host.isNarrow() }),
+        panel: (panelId) => dispatch({
+          kind: 'panel', panelId, pageKey: host.pageKey, collapsed: host.readCollapsed(), narrow: host.isNarrow(),
+        }),
+        selection: (projectId) => dispatch({
+          kind: 'selection', projectId, collapsed: host.readCollapsed(), narrow: host.isNarrow(),
+        }),
+      };
+    }
+
     const isDirectGroup = (group) => !!group && group.kind === 'direct';
     const groupKindOf = (group) => (isDirectGroup(group) ? 'direct' : 'group');
     const groupFolderIdOf = (group) => (isDirectGroup(group) ? null : group && group.folderId ? group.folderId : null);
@@ -2299,6 +2490,174 @@ window.__ModuleLoader__.load({
       const meta = message.meta || {};
       return ['discussionId', 'stepId', 'attemptId', 'phase', 'side', 'speaker'].filter(key => meta[key] !== undefined && meta[key] !== null && meta[key] !== '').map(key => key + ': ' + meta[key]).join(' · ');
     }
+
+    // ── host-sidebar 智能体团队 list (the `sidebar.teams` occupant) ───────
+    // The chat list moves into the host sidebar; the page it used to live in
+    // stays the main-area renderer, because a bot chat is this plugin's own
+    // timeline (messages route + SSE), not a DSH Session. Both halves ship in
+    // this one bundle but render in different trees, so they share one
+    // module-level link instead of a service:
+    //   • the page publishes the index it already bootstrapped (bots, chats,
+    //     folders, the open chat) and subscribes for one navigation intent;
+    //   • the sidebar renders that index, sends the intent, and asks the shell
+    //     to select the page's own main panel.
+    // Nothing here writes Host state, and the sidebar never reads page state.
+    const TEAM_INDEX_REFRESH_MS = 30000;
+    // Same breakpoint the layout frame uses to present the column as a drawer
+    // (SIDEBAR_DRAWER_BREAKPOINT). Below it, the list covers the chat it opens.
+    const TEAM_DRAWER_BREAKPOINT = 768;
+
+    function createTeamLink() {
+      let index = null;
+      let sectionAlive = 0;
+      // Which half owns the list chrome. `null` follows the region: the sidebar
+      // when its tab is mounted, the page otherwise. The footer's explicit
+      // page mode is a temporary override that any chat click clears again.
+      let chromeOverride = null;
+      const pageSinks = new Set();
+      const indexListeners = new Set();
+      const chromeListeners = new Set();
+      // A click may arrive while the page is not mounted (the tab is open, no
+      // chat has been opened yet). The newest intent waits for the mount.
+      const queue = [];
+
+      const emit = (listeners) => {
+        for (const listener of [...listeners]) {
+          try {
+            listener();
+          } catch {
+            /* one broken reader must not stop the others */
+          }
+        }
+      };
+
+      /** Apply one sidebar intent to the page's own reducer. */
+      const applyIntent = (dispatch, intent) => {
+        if (!intent || typeof dispatch !== 'function') return;
+        if (intent.kind === 'open') {
+          if (intent.groupId) {
+            dispatch({ type: 'selectGroup', groupId: intent.groupId });
+            return;
+          }
+          if (!intent.botId) return;
+          // First visit to a bot that has no single chat yet: the Host creates
+          // it (same action the in-page list uses), then the refresh lands on it.
+          dispatch({ type: 'pendingDirect', botId: intent.botId });
+          Promise.resolve()
+            .then(() => api.action('direct.open', { botId: intent.botId }))
+            .then(() => dispatch({ type: 'refreshTick' }))
+            .catch((error) => {
+              dispatch({ type: 'pendingDirect', botId: null });
+              dispatch({ type: 'error', message: String((error && error.message) || error) });
+            });
+          return;
+        }
+        if (intent.kind === 'action' && intent.action) dispatch(intent.action);
+      };
+
+      /** Hand one intent to every open page; nothing is queued here. */
+      const send = (dispatchSinks, intent) => {
+        if (!intent) return;
+        for (const dispatch of [...dispatchSinks]) applyIntent(dispatch, intent);
+      };
+
+      /** Show the page's main panel; a shell without it keeps its own view. */
+      const selectPage = () => {
+        const layout = appCtx && appCtx.layout;
+        if (!layout || typeof layout.selectPanel !== 'function') return;
+        try {
+          layout.selectPanel(PAGE_KEY);
+        } catch {
+          /* the panel is not registered yet in this shell */
+        }
+      };
+
+      return {
+        attachPage(dispatch) {
+          if (typeof dispatch !== 'function') return () => {};
+          pageSinks.add(dispatch);
+          const pending = queue.splice(0);
+          for (const intent of pending) applyIntent(dispatch, intent);
+          return () => {
+            pageSinks.delete(dispatch);
+          };
+        },
+        pageMounted() {
+          return pageSinks.size > 0;
+        },
+        attachSection() {
+          sectionAlive += 1;
+          emit(chromeListeners);
+          return () => {
+            sectionAlive = Math.max(0, sectionAlive - 1);
+            emit(chromeListeners);
+          };
+        },
+        sectionMounted() {
+          return sectionAlive > 0;
+        },
+        /** 'sidebar' renders the list in the column, 'page' inside the panel. */
+        chromeMode() {
+          if (chromeOverride !== null) return chromeOverride;
+          return sectionAlive > 0 ? 'sidebar' : 'page';
+        },
+        setChromeMode(mode) {
+          chromeOverride = mode === 'page' || mode === 'sidebar' ? mode : null;
+          emit(chromeListeners);
+        },
+        /** Show the panel without sending an intent (e.g. its full layout). */
+        showPage() {
+          selectPage();
+        },
+        /** Re-render readers when the sidebar region appears or goes away. */
+        subscribeChrome(listener) {
+          chromeListeners.add(listener);
+          return () => {
+            chromeListeners.delete(listener);
+          };
+        },
+        publish(source) {
+          index = {
+            bots: Array.isArray(source && source.bots) ? source.bots : [],
+            groups: Array.isArray(source && source.groups) ? source.groups : [],
+            folders: Array.isArray(source && source.folders) ? source.folders : [],
+            activeGroupId: source && typeof source.activeGroupId === 'string' ? source.activeGroupId : null,
+          };
+          emit(indexListeners);
+        },
+        getIndex() {
+          return index;
+        },
+        subscribeIndex(listener) {
+          indexListeners.add(listener);
+          return () => {
+            indexListeners.delete(listener);
+          };
+        },
+        /** Hand one intent to the open page without navigating anywhere. */
+        send(intent) {
+          send(pageSinks, intent);
+        },
+        /** One click: hand the intent over, then show the panel that renders it. */
+        open(intent) {
+          if (!intent) return;
+          // Clicking a chat always means "chat here, list in the sidebar": the
+          // explicit page mode is a detour, not a mode that sticks.
+          if (chromeOverride !== null) {
+            chromeOverride = null;
+            emit(chromeListeners);
+          }
+          if (pageSinks.size === 0) {
+            queue.push(intent);
+            while (queue.length > 8) queue.shift();
+          }
+          send(pageSinks, intent);
+          selectPage();
+        },
+      };
+    }
+
+    const teamLink = createTeamLink();
 
     // ── state ─────────────────────────────────────────────────────────────
     const initialState = {
@@ -4854,6 +5213,9 @@ button.bt-discussion-tip:hover .bt-discussion-tip-text { color: var(--bt-text-2)
 .bt-library-group { display: inline-flex; align-items: center; flex: none; gap: 5px; min-width: 0; max-width: 150px; box-sizing: border-box; padding: 4px 8px; border-radius: 6px; border: 1px solid var(--bt-accent-border); background: var(--bt-accent-soft); color: var(--bt-accent); font-size: 11px; line-height: 1.5; }
 .bt-library-group-more { flex: none; cursor: help; }
 .bt-library-group-more:focus-visible { outline: 2px solid var(--bt-accent); outline-offset: 2px; }
+.bt-attachment-link { display: flex; flex: 1 1 auto; min-width: 0; align-items: center; gap: 8px; color: inherit; text-decoration: none; border-radius: 6px; }
+.bt-attachment-link:hover { background: var(--bt-accent-soft); }
+.bt-attachment-link:focus-visible { outline: 2px solid var(--bt-accent); outline-offset: 2px; }
 .bt-library-group svg { width: 13px; height: 13px; flex: none; }
 .bt-library-group span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .bt-library-ungrouped { padding: 4px 0; color: var(--bt-text-3); font-size: 11px; line-height: 1.5; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -5188,6 +5550,184 @@ button.bt-discussion-tip:hover .bt-discussion-tip-text { color: var(--bt-text-2)
 @media (prefers-reduced-motion: reduce) {
   .bt-root .bt-cursor, .bt-root .bt-typing-dot, .bt-root .bt-menu, .bt-root .bt-msg-menu, .bt-root .bt-msg-flash .bt-bubble { animation: none !important; }
   .bt-root .bt-sidebar { transition: none !important; }
+}
+
+/* ── WeChat-style chat on phones (≤760px) ───────────────────────────────
+   The brief is WeChat: one continuous ground, bubbles with tails, a
+   centered header, and a single-row composer. Desktop keeps its layout. */
+.bt-root .bt-back-btn,
+.bt-root .bt-chat-count { display: none; }
+
+@media (max-width: 760px) {
+  .bt-root.bt-page,
+  .bt-chat-view { background: light-dark(#ededed, #111111) !important; }
+
+  /* The shell reserves a 48px strip above plugin pages for its sidebar
+     opener. Paint that strip with the chat ground so the page reads as one
+     surface; the content below keeps its original offset. */
+  .bt-chat-view {
+    margin-top: -48px !important;
+    height: calc(100% + 48px) !important;
+    padding-top: 48px !important;
+    box-sizing: border-box !important;
+  }
+
+  /* header */
+  .bt-root .bt-chat-header {
+    position: relative !important;
+    align-items: center !important;
+    justify-content: center !important;
+    min-height: 48px !important;
+    padding: 0 8px !important;
+    background: transparent !important;
+    border-bottom: 0 !important;
+    box-shadow: none !important;
+  }
+  .bt-root .bt-header-avatar { display: none !important; }
+  .bt-root .bt-back-btn {
+    display: inline-flex !important;
+    align-items: center !important;
+    justify-content: center !important;
+    position: absolute !important;
+    left: 2px !important;
+    top: 50% !important;
+    transform: translateY(-50%) !important;
+    width: 40px !important;
+    height: 40px !important;
+    padding: 0 !important;
+    border: 0 !important;
+    background: transparent !important;
+    color: light-dark(#111111, #ededed) !important;
+    cursor: pointer;
+  }
+  .bt-root .bt-chat-head-main {
+    position: absolute !important;
+    inset: 0 56px !important;
+    display: flex !important;
+    flex-direction: column !important;
+    justify-content: center !important;
+    align-items: center !important;
+    pointer-events: none;
+  }
+  .bt-root .bt-chat-title-row { justify-content: center !important; gap: 6px !important; max-width: 100%; }
+  .bt-root .bt-chat-title { font-size: 17px !important; font-weight: 500 !important; color: light-dark(#111111, #ededed) !important; }
+  .bt-root .bt-chat-count { display: inline !important; font-size: 17px !important; font-weight: 400 !important; color: light-dark(#111111, #ededed) !important; opacity: .75; }
+  .bt-root .bt-chat-topic { display: none !important; }
+  .bt-root .bt-header-actions { position: absolute !important; right: 2px !important; top: 0 !important; height: 100% !important; align-items: center !important; gap: 0 !important; }
+  .bt-root .bt-header-actions .bt-header-btn,
+  .bt-root .bt-header-actions .bt-right-toggle { display: none !important; }
+  .bt-root .bt-header-actions button {
+    background: transparent !important;
+    border: 0 !important;
+    box-shadow: none !important;
+    color: light-dark(#111111, #ededed) !important;
+    width: 40px !important;
+    height: 40px !important;
+  }
+
+  /* timeline */
+  .bt-root .bt-timeline { padding: 10px 12px 18px !important; }
+  .bt-root .bt-msg { margin-bottom: 14px !important; }
+  .bt-root .bt-msg-avatar { width: 40px !important; flex: 0 0 40px !important; }
+  .bt-root .bt-msg-avatar > * { width: 40px !important; height: 40px !important; border-radius: 4px !important; }
+  .bt-root .bt-msg-main { max-width: 76% !important; }
+  .bt-root .bt-msg-head {
+    align-self: stretch !important;
+    max-width: 100% !important;
+    margin: 0 4px 5px !important;
+    font-size: 12px !important;
+    color: light-dark(#7d7d7d, #8a8a8a) !important;
+  }
+  .bt-root .bt-msg-head > span { max-width: 100% !important; flex: 0 1 auto !important; }
+  .bt-root .bt-msg-dot { display: none !important; }
+  .bt-root .bt-msg-head .bt-msg-signature { display: none !important; }
+  .bt-root .bt-bubble {
+    position: relative;
+    border: 0 !important;
+    border-radius: 6px !important;
+    box-shadow: none !important;
+    padding: 9px 12px !important;
+  }
+  .bt-root .bt-msg[data-own='true'] .bt-bubble { background: light-dark(#95ec69, #3eb573) !important; color: light-dark(#111111, #ffffff) !important; }
+  .bt-root .bt-msg[data-own='false'] .bt-bubble { background: light-dark(#ffffff, #2c2c2c) !important; color: light-dark(#111111, #e6e6e6) !important; }
+  .bt-root .bt-bubble::after {
+    content: '';
+    position: absolute;
+    top: 13px;
+    width: 0;
+    height: 0;
+    border: 5px solid transparent;
+  }
+  .bt-root .bt-msg[data-own='false'] .bt-bubble::after { left: -9px; border-right-color: light-dark(#ffffff, #2c2c2c); }
+  .bt-root .bt-msg[data-own='true'] .bt-bubble::after { right: -9px; border-left-color: light-dark(#95ec69, #3eb573); }
+  .bt-root .bt-bubble .bt-rich { font-size: 16px !important; line-height: 1.45 !important; }
+  .bt-root .bt-msg-actions { display: none !important; }
+  .bt-root .bt-msg-footer { margin-top: 4px !important; gap: 4px !important; }
+  .bt-root .bt-msg-footer > span { display: none !important; }
+  .bt-root .bt-msg[data-own='true'] .bt-msg-footer { justify-content: flex-end !important; }
+  .bt-root .bt-time-divider { margin: 16px 0 10px !important; font-size: 12px !important; color: light-dark(#9a9a9a, #6f6f6f) !important; }
+  .bt-root .bt-conversation-divider { display: none !important; }
+
+  /* composer */
+  .bt-root .bt-composer-wrap {
+    padding: 6px 8px calc(6px + env(safe-area-inset-bottom)) !important;
+    background: light-dark(#f7f7f7, #1e1e1e) !important;
+    border-top: 0 !important;
+    box-shadow: none !important;
+  }
+  .bt-root .bt-composer {
+    display: flex !important;
+    flex-wrap: wrap !important;
+    align-items: flex-end !important;
+    gap: 8px !important;
+    padding: 0 !important;
+    background: transparent !important;
+    border: 0 !important;
+    border-radius: 0 !important;
+    box-shadow: none !important;
+  }
+  .bt-root .bt-composer-foot { display: contents !important; }
+  .bt-root .bt-composer > .bt-reply-bar,
+  .bt-root .bt-composer > .bt-draft-attachments,
+  .bt-root .bt-composer > .bt-draft-conversation-warning { flex: 0 0 100% !important; order: 0 !important; }
+  .bt-root .bt-project-workspace { display: none !important; }
+  .bt-root .bt-composer-input {
+    order: 2 !important;
+    flex: 1 1 0 !important;
+    min-width: 0 !important;
+    height: 38px !important;
+    min-height: 38px !important;
+    max-height: 132px !important;
+    padding: 9px 12px !important;
+    background: light-dark(#ffffff, #292929) !important;
+    border: 0 !important;
+    border-radius: 6px !important;
+    color: light-dark(#111111, #e6e6e6) !important;
+    font-size: 16px !important;
+    line-height: 1.4 !important;
+    resize: none !important;
+  }
+  .bt-root .bt-add-btn {
+    order: 1 !important;
+    width: 34px !important;
+    height: 34px !important;
+    border: 0 !important;
+    background: transparent !important;
+    color: light-dark(#111111, #e6e6e6) !important;
+  }
+  .bt-root .bt-send-btn {
+    order: 3 !important;
+    height: 34px !important;
+    padding: 0 14px !important;
+    border-radius: 6px !important;
+    border: 0 !important;
+    background: light-dark(#07c160, #3eb573) !important;
+    color: #ffffff !important;
+  }
+  .bt-root .bt-send-btn:disabled { background: light-dark(#07c160, #3eb573) !important; color: #ffffff !important; opacity: .42; }
+  .bt-root .bt-composer-hint { display: none !important; }
+  .bt-root .bt-composer .bt-tool-btn:not(.bt-tool-danger) { display: none !important; }
+  .bt-root .bt-composer .bt-tool-danger { flex: 0 0 100% !important; order: 0 !important; }
 }
 `;
 
@@ -5937,7 +6477,11 @@ button.bt-discussion-tip:hover .bt-discussion-tip-text { color: var(--bt-text-2)
       const today = new Date(now.getFullYear(), now.getMonth(), now.getDate());
       const target = new Date(date.getFullYear(), date.getMonth(), date.getDate());
       const days = Math.round((today.getTime() - target.getTime()) / 86400000);
-      if (days === 0) return isEnglishUi() ? `Today ${clock}` : `今天 ${clock}`;
+      if (days === 0) {
+        const phone = typeof window !== 'undefined' && typeof window.matchMedia === 'function' && window.matchMedia('(max-width: 760px)').matches;
+        if (phone) return clock;
+        return isEnglishUi() ? `Today ${clock}` : `今天 ${clock}`;
+      }
       if (days === 1) return isEnglishUi() ? `Yesterday ${clock}` : `昨天 ${clock}`;
       if (isEnglishUi()) {
         const monthDay = date.toLocaleDateString('en-US', { month: 'short', day: 'numeric' });
@@ -6417,7 +6961,7 @@ button.bt-discussion-tip:hover .bt-discussion-tip-text { color: var(--bt-text-2)
       return h('div', { className: 'bt-welcome-screen', 'data-testid': 'welcome-screen' },
         h('header', { className: 'bt-welcome-topbar' },
           h('div', { className: 'bt-welcome-breadcrumb' },
-            h('button', { type: 'button', className: 'bt-welcome-mobile-menu', onClick: onOpenSidebar, 'aria-label': '打开导航', 'aria-controls': 'bt-group-sidebar', 'aria-expanded': sidebarOpen }, h(WelcomeIcon, { name: 'menu' })),
+            onOpenSidebar ? h('button', { type: 'button', className: 'bt-welcome-mobile-menu', onClick: onOpenSidebar, 'aria-label': '打开导航', 'aria-controls': 'bt-group-sidebar', 'aria-expanded': sidebarOpen }, h(WelcomeIcon, { name: 'menu' })) : null,
             h('span', { className: 'bt-welcome-muted' }, '工作空间'), h('span', { 'aria-hidden': true }, '/'), h('span', null, '开始使用')),
           h('button', { type: 'button', className: 'bt-welcome-guide', 'data-action': 'quick-start', onClick: onGuide }, h(WelcomeIcon, { name: 'book' }), '快速上手', h(WelcomeIcon, { name: 'chevron' }))),
         h('div', { className: 'bt-welcome-content' },
@@ -7913,6 +8457,459 @@ button.bt-discussion-tip:hover .bt-discussion-tip-text { color: var(--bt-text-2)
       return renderGroupList(props);
     }
 
+    // ── host-sidebar 智能体团队 list (the `sidebar.teams` occupant) ───────
+    // Same column, same reading rhythm as the Workspace session tree: 32px
+    // rows, 14px titles, 28px section headers with a rotating triangle, and a
+    // 12px tertiary label for counts. It renders inside a narrow drawer on
+    // phones, so the list is one column, every row is one line, and the two
+    // management surfaces (Bot 管理 / 设置) sit behind header icons and a foot
+    // row instead of competing with the chats.
+    const TEAM_NAV_CSS = `
+.btn-team-nav { display:flex; flex-direction:column; min-width:0; min-height:0; max-height:100cqh; padding:0 2px 6px; font-size:14px; color:var(--dsw-alias-label-primary); }
+.btn-team-scroll { display:flex; flex-direction:column; gap:6px; min-width:0; min-height:0; flex:1 1 auto; overflow-y:auto; overflow-x:hidden; overscroll-behavior:contain; scrollbar-width:thin; }
+.btn-team-section { display:flex; flex-direction:column; gap:1px; min-width:0; }
+.btn-team-head { display:flex; align-items:center; gap:2px; height:28px; min-width:0; padding-left:4px; }
+.btn-team-toggle { flex:1 1 auto; display:flex; align-items:center; gap:6px; min-width:0; height:28px; padding:0 4px; border:0; border-radius:var(--dsw-radius-md,8px); background:transparent; color:var(--dsw-alias-label-tertiary); font:inherit; font-size:12px; line-height:20px; font-weight:600; text-align:left; cursor:pointer; }
+.btn-team-toggle:hover { color:var(--dsw-alias-label-secondary); }
+.btn-team-count { flex:none; font-weight:500; font-variant-numeric:tabular-nums; opacity:.9; }
+.btn-team-act { flex:none; display:grid; place-items:center; width:22px; height:22px; padding:0; border:0; border-radius:var(--dsw-radius-sm,6px); background:transparent; color:var(--dsw-alias-label-tertiary); cursor:pointer; }
+.btn-team-act:hover { background:var(--dsw-alias-interactive-bg-hover,rgba(0,0,0,.05)); color:var(--dsw-alias-label-primary); }
+.btn-team-row { display:flex; align-items:center; gap:8px; width:100%; height:32px; min-width:0; box-sizing:border-box; margin:0; padding:0 8px; border:0; border-radius:var(--dsw-radius-md,8px); background:transparent; color:inherit; font:inherit; text-align:left; cursor:pointer; -webkit-user-select:none; user-select:none; }
+.btn-team-row:hover { background:var(--dsw-alias-interactive-bg-hover,rgba(0,0,0,.05)); }
+.btn-team-row[data-active=true] { background:var(--dsw-alias-interactive-bg-hover,rgba(0,0,0,.08)); }
+.btn-team-row[data-indent=true] { padding-left:22px; }
+.btn-team-name { flex:1 1 auto; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; font-size:14px; line-height:20px; }
+.btn-team-time { flex:none; font-size:11px; line-height:16px; color:var(--dsw-alias-label-tertiary); font-variant-numeric:tabular-nums; }
+.btn-team-dot { flex:none; width:6px; height:6px; border-radius:50%; background:#22c55e; }
+.btn-team-note { padding:2px 8px 6px 30px; font-size:12px; line-height:18px; color:var(--dsw-alias-label-tertiary); }
+.btn-team-fold { display:flex; align-items:center; gap:6px; width:100%; height:28px; min-width:0; box-sizing:border-box; padding:0 6px 0 6px; border:0; border-radius:var(--dsw-radius-md,8px); background:transparent; color:var(--dsw-alias-label-secondary); font:inherit; font-size:12px; line-height:20px; text-align:left; cursor:pointer; }
+.btn-team-fold:hover { background:var(--dsw-alias-interactive-bg-hover,rgba(0,0,0,.05)); }
+.btn-team-foldname { flex:1 1 auto; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; font-weight:600; }
+.btn-team-foot { display:flex; flex-direction:column; gap:1px; margin-top:2px; padding-top:4px; border-top:1px solid var(--dsw-alias-border-l1,rgba(0,0,0,.08)); }
+.btn-team-foot .btn-team-name { font-size:13px; color:var(--dsw-alias-label-secondary); }
+.btn-team-foot .btn-team-row { height:30px; }
+.btn-team-rail { display:flex; flex-direction:column; align-items:center; gap:4px; min-width:0; max-height:100cqh; padding:2px 0 8px; overflow-y:auto; overflow-x:hidden; scrollbar-width:none; }
+.btn-team-railBtn { flex:none; display:grid; place-items:center; width:36px; height:36px; padding:0; border:0; border-radius:var(--dsw-radius-md,8px); background:transparent; cursor:pointer; }
+.btn-team-railBtn:hover { background:var(--dsw-alias-interactive-bg-hover,rgba(0,0,0,.05)); }
+.btn-team-railBtn[data-active=true] { background:var(--dsw-alias-interactive-bg-hover,rgba(0,0,0,.08)); }
+.btn-team-railDivider { flex:none; width:20px; height:1px; margin:2px 0; background:var(--dsw-alias-border-l1,rgba(0,0,0,.1)); }
+`;
+
+    /** True while the tab is in the background; polling then has no reader. */
+    function teamPageHidden() {
+      try {
+        return !!(typeof document !== 'undefined' && document && document.hidden === true);
+      } catch {
+        return false;
+      }
+    }
+
+    /** Disclosure triangle of the Workspace tree (filled, rotates open). */
+    function TeamTriangle({ open }) {
+      return h(
+        'svg',
+        {
+          width: 10,
+          height: 10,
+          viewBox: '0 0 10 10',
+          'aria-hidden': true,
+          focusable: false,
+          style: {
+            display: 'block',
+            flex: 'none',
+            color: 'var(--dsw-alias-label-tertiary)',
+            transform: open ? 'rotate(90deg)' : 'none',
+            transition: 'transform 150ms var(--ds-ease-in-out)',
+          },
+        },
+        h('path', { d: 'M3 1.5 8 5 3 8.5Z', fill: 'currentColor' }),
+      );
+    }
+
+    /** Small gear reused by the list header's Bot 管理 entry. */
+    function TeamGearIcon() {
+      return h(
+        'svg',
+        {
+          width: 16, height: 16, viewBox: '0 0 24 24', fill: 'none', stroke: 'currentColor',
+          strokeWidth: 1.7, strokeLinecap: 'round', strokeLinejoin: 'round',
+          'aria-hidden': true, focusable: false, style: { display: 'block', pointerEvents: 'none' },
+        },
+        h('path', { d: 'M4 7h6m4 0h6M4 17h2m4 0h10' }),
+        h('circle', { cx: 12, cy: 7, r: 2 }),
+        h('circle', { cx: 8, cy: 17, r: 2 }),
+      );
+    }
+
+    /**
+     * The host sidebar's 智能体团队 tab.
+     *
+     * Renders the chat list only: the conversation itself stays in the
+     * bot-team main panel, which this row click selects. Data comes from the
+     * shared link — the page publishes it while open, the occupant fetches the
+     * same bootstrap while no page is mounted (a fresh load has no page yet).
+     */
+    function TeamsSidebarSection(props) {
+      const [index, setIndex] = React.useState(() => teamLink.getIndex());
+      const [collapsed, setCollapsed] = React.useState(() => readSectionsCollapsed());
+      // Before a page publishes, the row just clicked is the only open chat we know.
+      const [localActive, setLocalActive] = React.useState(null);
+      // A future shell may hand the section its viewport scroller (as it does for
+      // the Workspace browser); today's declaration passes only the column state.
+      const externalScroller = props && typeof props.bindScrollerRef === 'function' ? props.bindScrollerRef : null;
+
+      React.useEffect(() => {
+        const detach = teamLink.attachSection();
+        const unsubscribe = teamLink.subscribeIndex(() => setIndex(teamLink.getIndex()));
+        let alive = true;
+        // No mounted page publishes the list: read the same bootstrap it would
+        // read, so the tab works before the first chat is opened. While a page
+        // is open its own SSE keeps the published index current, so skip.
+        const load = async () => {
+          if (!alive || teamLink.pageMounted()) return;
+          try {
+            const data = await api.bootstrap();
+            if (alive && data && !teamLink.pageMounted()) teamLink.publish(data);
+          } catch {
+            /* keep the last known list; the page publishes one when it opens */
+          }
+        };
+        const refresh = () => {
+          if (!teamPageHidden()) void load();
+        };
+        void load();
+        const target = typeof window !== 'undefined' ? window : null;
+        if (target && typeof target.addEventListener === 'function') {
+          target.addEventListener('focus', refresh);
+          target.addEventListener('visibilitychange', refresh);
+        }
+        const timer = typeof setInterval === 'function' ? setInterval(refresh, TEAM_INDEX_REFRESH_MS) : null;
+        return () => {
+          alive = false;
+          detach();
+          unsubscribe();
+          if (timer !== null && typeof clearInterval === 'function') clearInterval(timer);
+          if (target && typeof target.removeEventListener === 'function') {
+            target.removeEventListener('focus', refresh);
+            target.removeEventListener('visibilitychange', refresh);
+          }
+        };
+      }, []);
+
+      const attachScroller = (node) => {
+        if (externalScroller) externalScroller(node);
+      };
+
+      const model = buildSidebarModel(index || {});
+      const sections = collapsed || {};
+      const activeGroupId = (index && index.activeGroupId) || localActive;
+      const isCollapsed = (key) => sections[key] === true;
+      const toggleSection = (key) => {
+        const value = !isCollapsed(key);
+        const next = { ...sections };
+        if (value) next[key] = true;
+        else delete next[key];
+        setCollapsed(next);
+        persistSectionsCollapsed(next);
+        // The in-page list (still used by shells without this slot) reads the
+        // same preference; a collapse must not navigate anywhere.
+        teamLink.send({ kind: 'action', action: { type: 'sectionCollapsed', key, collapsed: value } });
+      };
+      // On a phone the column is an overlay drawer: the chat (or dialog) the
+      // click just opened sits behind it, so fold the drawer like the shell's
+      // own controls do. Desktop columns keep their width.
+      const closeNarrowDrawer = () => {
+        try {
+          if (typeof window === 'undefined' || !(window.innerWidth < TEAM_DRAWER_BREAKPOINT)) return;
+          // Windows chrome keeps a rail instead of a drawer; folding there is a surprise.
+          if (typeof document !== 'undefined' && document.documentElement
+            && typeof document.documentElement.hasAttribute === 'function'
+            && document.documentElement.hasAttribute('data-windows-titlebar')) return;
+          const layout = appCtx && appCtx.layout;
+          if (layout && typeof layout.toggleSidebar === 'function') layout.toggleSidebar();
+        } catch {
+          /* the shell owns its geometry */
+        }
+      };
+      const openChat = (intent) => {
+        setLocalActive(intent.groupId || null);
+        teamLink.open(intent);
+        closeNarrowDrawer();
+      };
+      const dialog = (value) => {
+        teamLink.open({ kind: 'action', action: { type: 'dialog', dialog: value } });
+        closeNarrowDrawer();
+      };
+
+      const botTooltip = (entry) => {
+        const last = entry.group && entry.group.lastMessage;
+        if (!last) return `${entry.bot.name}\n${uiT('开始单聊')}`;
+        const prefix = String(last.authorName || '').trim() === '用户' ? uiT('我：') : '';
+        return `${entry.bot.name}${uiT('（单聊）')}\n${prefix}${cleanPreview(last.text, 80) || uiT('[消息]')}`;
+      };
+      const groupTooltip = (group) => {
+        const last = group.lastMessage;
+        if (!last) return group.topic ? `${group.title}\n${cleanPreview(group.topic, 80)}` : group.title;
+        const author = String(last.authorName || '').trim();
+        const prefix = author === '用户'
+          ? uiT('我：')
+          : author && author !== '系统'
+            ? uiT('{name}：', { name: author })
+            : '';
+        return `${group.title}\n${prefix}${cleanPreview(last.text, 80) || uiT('[消息]')}`;
+      };
+
+      const row = ({ key, name, active, running, time, tooltip, indent, avatar, onClick }) =>
+        h(
+          'button',
+          {
+            key,
+            type: 'button',
+            className: 'btn-team-row',
+            'data-active': active ? 'true' : 'false',
+            'data-indent': indent ? 'true' : undefined,
+            'aria-current': active ? 'true' : undefined,
+            'aria-label': running ? `${name}${uiT('（回复中）')}` : name,
+            title: tooltip,
+            onClick,
+          },
+          avatar,
+          h('span', { className: 'btn-team-name' }, name),
+          running ? h('span', { className: 'btn-team-dot', 'aria-hidden': true }) : null,
+          time ? h('span', { className: 'btn-team-time' }, time) : null,
+        );
+
+      const directRow = (entry) => {
+        const group = entry.group;
+        const last = group && group.lastMessage;
+        return row({
+          key: `direct-${entry.bot.botId}`,
+          name: entry.bot.name,
+          active: !!group && group.groupId === activeGroupId,
+          running: !!(group && group.running),
+          time: last ? formatListTime(last.createdAt) : '',
+          tooltip: botTooltip(entry),
+          avatar: h(Avatar, { bot: entry.bot, size: 20 }),
+          onClick: () => openChat({ kind: 'open', botId: entry.bot.botId, groupId: group ? group.groupId : null }),
+        });
+      };
+
+      const groupRow = (group, indent) => {
+        const last = group.lastMessage;
+        return row({
+          key: group.groupId,
+          name: group.title,
+          active: group.groupId === activeGroupId,
+          running: group.running === true,
+          time: last ? formatListTime(last.createdAt) : '',
+          tooltip: groupTooltip(group),
+          indent,
+          avatar: h(GroupAvatar, { group, size: 20 }),
+          onClick: () => openChat({ kind: 'open', groupId: group.groupId }),
+        });
+      };
+
+      const sectionHead = (key, label, count, actions) =>
+        h(
+          'div',
+          { key: `head-${key}`, className: 'btn-team-head' },
+          h(
+            'button',
+            {
+              type: 'button',
+              className: 'btn-team-toggle',
+              title: isCollapsed(key) ? uiT('展开{label}', { label }) : uiT('收起{label}', { label }),
+              'aria-label': isCollapsed(key) ? uiT('展开{label}', { label }) : uiT('收起{label}', { label }),
+              'aria-expanded': !isCollapsed(key),
+              onClick: () => toggleSection(key),
+            },
+            h(TeamTriangle, { open: !isCollapsed(key) }),
+            h('span', null, label),
+            count > 0 ? h('span', { className: 'btn-team-count' }, String(count)) : null,
+          ),
+          actions,
+        );
+
+      const actionButton = (label, key, icon, onClick) =>
+        h('button', { key, type: 'button', className: 'btn-team-act', title: label, 'aria-label': label, onClick }, icon);
+
+      const folderBlock = (folderEntry) => {
+        const folder = folderEntry.folder;
+        const key = sectionFolderKey(folder.folderId);
+        const bodyCollapsed = isCollapsed(key);
+        return h(
+          'div',
+          { key: `folder-${folder.folderId}`, className: 'btn-team-section' },
+          h(
+            'button',
+            {
+              type: 'button',
+              className: 'btn-team-fold',
+              title: bodyCollapsed ? uiT('展开{label}', { label: folder.title }) : uiT('收起{label}', { label: folder.title }),
+              'aria-expanded': !bodyCollapsed,
+              onClick: () => toggleSection(key),
+            },
+            h(TeamTriangle, { open: !bodyCollapsed }),
+            h('span', { className: 'btn-team-foldname' }, folder.title),
+            folderEntry.groups.length ? h('span', { className: 'btn-team-count' }, String(folderEntry.groups.length)) : null,
+          ),
+          bodyCollapsed
+            ? null
+            : folderEntry.groups.length
+              ? folderEntry.groups.map((group) => groupRow(group, true))
+              : h('div', { className: 'btn-team-note' }, uiT('分组内还没有群')),
+        );
+      };
+
+      const ungroupedBlock = isCollapsed(SECTION_UNGROUPED)
+        ? null
+        : model.ungrouped.map((group) => groupRow(group, true));
+      const ungroupedHead = h(
+        'button',
+        {
+          key: 'ungrouped-head',
+          type: 'button',
+          className: 'btn-team-fold',
+          title: isCollapsed(SECTION_UNGROUPED) ? uiT('展开未分组') : uiT('收起未分组'),
+          'aria-expanded': !isCollapsed(SECTION_UNGROUPED),
+          onClick: () => toggleSection(SECTION_UNGROUPED),
+        },
+        h(TeamTriangle, { open: !isCollapsed(SECTION_UNGROUPED) }),
+        h('span', { className: 'btn-team-foldname' }, uiT('未分组')),
+        model.ungrouped.length ? h('span', { className: 'btn-team-count' }, String(model.ungrouped.length)) : null,
+      );
+
+      const directBody = isCollapsed(SECTION_DIRECT)
+        ? null
+        : model.direct.length
+          ? model.direct.map(directRow)
+          : h('div', { className: 'btn-team-note' }, uiT('还没有单聊，点 + 创建一位 Bot'));
+      const groupsBody = isCollapsed(SECTION_GROUPS)
+        ? null
+        : [
+            model.folders.map(folderBlock),
+            model.folders.length > 0 ? ungroupedHead : null,
+            model.folders.length > 0 ? ungroupedBlock : model.ungrouped.map((group) => groupRow(group, false)),
+            model.groupCount === 0 ? h('div', { key: 'groups-empty', className: 'btn-team-note' }, uiT('还没有群聊，点 + 建一个群')) : null,
+          ];
+
+      const contentValues = [
+        ...model.direct.map((entry) => entry.bot && entry.bot.name),
+        ...model.direct.map((entry) => entry.group && entry.group.title),
+        ...model.folders.map((entry) => entry.folder.title),
+        ...model.ungrouped.map((group) => group.title),
+        ...model.folders.flatMap((entry) => entry.groups.map((group) => group.title)),
+      ];
+
+      // Folded column (56px rail): the chats stay one avatar away, like the
+      // Workspace rail. The page still owns the conversation.
+      if (props && props.wide === false) {
+        const railButton = (key, label, tooltip, active, avatar, onClick) =>
+          h(
+            'button',
+            {
+              key,
+              type: 'button',
+              className: 'btn-team-railBtn',
+              'data-active': active ? 'true' : 'false',
+              'aria-current': active ? 'true' : undefined,
+              'aria-label': label,
+              title: tooltip,
+              onClick,
+            },
+            avatar,
+          );
+        return withContent(contentValues, () =>
+          h(
+            'div',
+            { className: 'btn-team-rail', 'data-team-nav': 'rail' },
+            model.direct.map((entry) => {
+              const group = entry.group;
+              const active = !!group && group.groupId === activeGroupId;
+              const label = `${entry.bot.name}${uiT('（单聊）')}`;
+              return railButton(
+                `rail-direct-${entry.bot.botId}`,
+                label,
+                botTooltip(entry),
+                active,
+                h(Avatar, { bot: entry.bot, size: 26 }),
+                () => openChat({ kind: 'open', botId: entry.bot.botId, groupId: group ? group.groupId : null }),
+              );
+            }),
+            model.direct.length > 0 && model.groupCount > 0
+              ? h('span', { key: 'rail-divider', className: 'btn-team-railDivider', 'aria-hidden': true })
+              : null,
+            model.folders
+              .flatMap((entry) => entry.groups)
+              .concat(model.ungrouped)
+              .map((group) =>
+                railButton(
+                  `rail-group-${group.groupId}`,
+                  group.title,
+                  groupTooltip(group),
+                  group.groupId === activeGroupId,
+                  h(GroupAvatar, { group, size: 26 }),
+                  () => openChat({ kind: 'open', groupId: group.groupId }),
+                ),
+              ),
+          ),
+        );
+      }
+      return withContent(contentValues, () =>
+        h(
+          'div',
+          { className: 'btn-team-nav', 'data-team-nav': '' },
+          withRaw(() => h('style', { key: 'bt-team-nav-css' }, TEAM_NAV_CSS)),
+          h(
+            'div',
+            { className: 'btn-team-scroll', ref: attachScroller },
+            h(
+              'div',
+              { key: 'section-direct', className: 'btn-team-section' },
+              sectionHead(SECTION_DIRECT, '单聊', model.direct.length, [
+                actionButton(uiT('创建 Bot'), 'create-bot', h(SidebarActionIcon, { name: 'plus' }), () => dialog({ kind: 'bot' })),
+                actionButton(uiT('Bot 管理'), 'manage-bots', h(TeamGearIcon, null), () => dialog({ kind: 'bots' })),
+              ]),
+              directBody,
+            ),
+            h(
+              'div',
+              { key: 'section-groups', className: 'btn-team-section' },
+              sectionHead(SECTION_GROUPS, '群聊', model.groupCount, [
+                actionButton(uiT('新建群 / 话题'), 'create-group', h(SidebarActionIcon, { name: 'plus' }), () => dialog({ kind: 'group', folderId: null })),
+                actionButton(uiT('新建分组'), 'create-folder', h(SidebarActionIcon, { name: 'folder-plus' }), () => dialog({ kind: 'folder' })),
+              ]),
+              groupsBody,
+            ),
+            index ? null : h('div', { key: 'loading', className: 'btn-team-note' }, uiT('正在读取 Bot Team…')),
+          ),
+          h(
+            'div',
+            { className: 'btn-team-foot' },
+            h(
+              'button',
+              {
+                type: 'button',
+                className: 'btn-team-row',
+                // Everything the compact list cannot do (folder management,
+                // onboarding, message display) lives in the full page layout.
+                onClick: () => {
+                  teamLink.setChromeMode('page');
+                  teamLink.showPage();
+                },
+              },
+              h('span', { className: 'btn-team-name' }, uiT('在页面中管理')),
+            ),
+            h(
+              'button',
+              { type: 'button', className: 'btn-team-row', onClick: () => dialog({ kind: 'settings', initialTab: 'messages' }) },
+              h('span', { className: 'btn-team-name' }, uiT('Bot Team 设置')),
+            ),
+          ),
+        ),
+      );
+    }
+
 
     // ── lightweight Markdown rendering (no third-party deps) ─────────────
     function markdownTheme(options) {
@@ -8810,6 +9807,7 @@ button.bt-discussion-tip:hover .bt-discussion-tip-text { color: var(--bt-text-2)
             ...rest,
             key: message.messageId,
             message,
+            groupId: group && group.groupId,
             historical: historicalMessage(message, group),
             groupStart: !canGroupMessages(previous, message),
             groupEnd: !canGroupMessages(message, next),
@@ -9170,6 +10168,7 @@ button.bt-discussion-tip:hover .bt-discussion-tip-text { color: var(--bt-text-2)
 
     function renderMessageRow({
       message,
+      groupId,
       groupStart,
       groupEnd,
       historical = false,
@@ -9294,8 +10293,8 @@ button.bt-discussion-tip:hover .bt-discussion-tip-text { color: var(--bt-text-2)
           !mine && groupStart
             ? h(
                 'div',
-                { style: S.msgHead },
-                h('span', { style: { width: 6, height: 6, borderRadius: '50%', background: color, flex: '0 0 auto' } }),
+                { className: 'bt-msg-head', style: S.msgHead },
+                h('span', { className: 'bt-msg-dot', style: { width: 6, height: 6, borderRadius: '50%', background: color, flex: '0 0 auto' } }),
                 h('span', { style: signature ? { ...S.msgAuthor, flexShrink: 0, maxWidth: '50%' } : S.msgAuthor, raw: true }, name),
                 signature ? h('span', { className: 'bt-msg-signature', style: S.msgSignature, title: signature, raw: true }, signature) : null,
                 streaming ? h('span', { style: S.typingLabel }, '正在输入') : null,
@@ -9345,30 +10344,58 @@ button.bt-discussion-tip:hover .bt-discussion-tip-text { color: var(--bt-text-2)
                 : null,
               messageAttachments.length > 0
                 ? h(
-                    'div',
-                    { style: S.messageAttachments },
-                    messageAttachments.map((attachment, index) =>
-                      h(
-                        'div',
-                        {
-                          key: attachment.attachmentId + ':' + attachment.name + ':' + index,
-                          style: S.messageAttachment(mine),
-                          title: attachment.path || attachment.name,
-                          rawTitle: true,
-                        },
-                        h(FileGlyph, { size: 15, style: { flex: '0 0 auto', opacity: 0.82 } }),
+                    'ul',
+                    {
+                      style: { ...S.messageAttachments, listStyle: 'none', margin: 0, padding: 0 },
+                      // A flex list keeps no native list semantics outside a nav in
+                      // Safari, so the explicit role restores them.
+                      role: 'list',
+                      'aria-label': uiT('消息附件'),
+                    },
+                    messageAttachments.map((attachment, index) => {
+                      const downloadUrl = attachmentDownloadUrl(ROUTES.attachment, {
+                        groupId,
+                        attachmentId: attachment.attachmentId,
+                        name: attachment.name,
+                        bytes: attachment.bytes,
+                      });
+                      const body = [
+                        h(FileGlyph, { key: 'glyph', size: 15, style: { flex: '0 0 auto', opacity: 0.82 } }),
                         h(
                           'span',
-                          { style: S.messageAttachmentBody },
+                          { key: 'body', style: S.messageAttachmentBody },
                           h('span', { style: S.messageAttachmentName, raw: true }, attachment.name),
                           h(
                             'span',
                             { style: S.messageAttachmentMeta },
-                            [formatFileSize(attachment.bytes), '只读附件'].filter(Boolean).join(' · '),
+                            [formatFileSize(attachment.bytes), downloadUrl ? uiT('下载附件') : uiT('只读附件')].filter(Boolean).join(' · '),
                           ),
                         ),
-                      ),
-                    ),
+                      ];
+                      const itemStyle = S.messageAttachment(mine);
+                      const itemKey = attachment.attachmentId + ':' + attachment.name + ':' + index;
+                      const itemTitle = attachment.path || attachment.name;
+                      if (!downloadUrl) {
+                        return h('li', { key: itemKey, style: itemStyle, title: itemTitle, rawTitle: true }, ...body);
+                      }
+                      return h(
+                        'li',
+                        { key: itemKey, style: itemStyle },
+                        h(
+                          'a',
+                          {
+                            className: 'bt-attachment-link',
+                            href: downloadUrl,
+                            download: attachment.name,
+                            title: itemTitle,
+                            rawTitle: true,
+                            'aria-label': attachmentLabel(attachment, true),
+                            onClick: (event) => saveAttachment(event, downloadUrl, attachment.name),
+                          },
+                          ...body,
+                        ),
+                      );
+                    }),
                   )
                 : null,
               showTyping
@@ -10722,6 +11749,7 @@ button.bt-discussion-tip:hover .bt-discussion-tip-text { color: var(--bt-text-2)
             : null,
           h('textarea', {
             ref: textareaRef,
+            className: 'bt-composer-input',
             style: S.textarea,
             value: text,
             placeholder: isDirect ? uiT('给 {title} 发消息…', { title: group.title }) : uiT('输入消息，@ 成员派活…'),
@@ -10731,7 +11759,7 @@ button.bt-discussion-tip:hover .bt-discussion-tip-text { color: var(--bt-text-2)
           }),
           h(
             'div',
-            { style: S.composerFoot },
+            { className: 'bt-composer-foot', style: S.composerFoot },
             h(
               'button',
               {
@@ -10782,7 +11810,7 @@ button.bt-discussion-tip:hover .bt-discussion-tip-text { color: var(--bt-text-2)
                   pluralUi('1 个 Bot 正在回复 · 停止', '{count} 个 Bot 正在回复 · 停止', running.length),
                 )
               : null,
-            h('span', { style: S.composerHint }, hint),
+            h('span', { className: 'bt-composer-hint', style: S.composerHint }, hint),
             h(
               'button',
               {
@@ -12356,6 +13384,31 @@ button.bt-discussion-tip:hover .bt-discussion-tip-text { color: var(--bt-text-2)
         rightPanelCollapsed: readRightPanelCollapsed(),
         sectionsCollapsed: readSectionsCollapsed(),
       }));
+      // Host-sidebar 智能体团队 tab: while that list is mounted the page renders
+      // only the conversation, because the list already lives in the sidebar.
+      // The flag is live rather than persisted: a shell without the slot (or a
+      // user back on the Workspace tab) keeps the in-page list instead.
+      const [hostSidebar, setHostSidebar] = React.useState(() => teamLink.chromeMode() === 'sidebar');
+      React.useEffect(
+        () => teamLink.subscribeChrome(() => setHostSidebar(teamLink.chromeMode() === 'sidebar')),
+        [],
+      );
+      // The sidebar sends one navigation intent; the page owns the reducer that
+      // honors it (selectGroup / direct.open / dialog / section state).
+      React.useEffect(() => teamLink.attachPage(dispatch), [dispatch]);
+      // The index the sidebar renders. The page's own SSE keeps it current, so
+      // the sidebar never polls while a chat is open. A page that is still
+      // bootstrapping publishes nothing: its empty list would blank the sidebar
+      // list the click came from.
+      React.useEffect(() => {
+        if (state.loading) return;
+        teamLink.publish({
+          bots: state.bots,
+          groups: state.groups,
+          folders: state.folders,
+          activeGroupId: state.activeGroupId,
+        });
+      }, [state.loading, state.bots, state.groups, state.folders, state.activeGroupId]);
       useLocaleRevision();
       const refresh = useBootstrap(dispatch);
       const updates = useUpdateInfo(dispatch, state.updateInfo);
@@ -13031,7 +14084,10 @@ button.bt-discussion-tip:hover .bt-discussion-tip-text { color: var(--bt-text-2)
           'div',
           { className: 'bt-root bt-page', 'data-home': showWelcome ? 'true' : 'false', 'data-mobile-sidebar': mobileSidebarOpen ? 'true' : 'false', style: { ...S.root, flex: 1, minHeight: 0 } },
           mobileSidebarOpen && showWelcome ? h('button', { type: 'button', className: 'bt-welcome-scrim', 'aria-label': '关闭导航', onClick: () => setMobileSidebarOpen(false) }) : null,
-          h(GroupList, {
+          // The host sidebar owns the chat list while its 智能体团队 tab renders
+          // this bundle's `sidebar.teams` occupant; a second list here would
+          // reintroduce the management page the tab is supposed to avoid.
+          hostSidebar ? null : h(GroupList, {
             state,
             dispatch,
             sidebarRef: mobileSidebarRef,
@@ -13062,16 +14118,38 @@ button.bt-discussion-tip:hover .bt-discussion-tip-text { color: var(--bt-text-2)
                   h(
                     'div',
                     { className: 'bt-chat-header', style: S.chatHeader },
-                    activeIsDirect
-                      ? h(Avatar, { bot: activeDirectBot, name: activeDirectBot ? activeDirectBot.name : activeGroup.title, size: 42 })
-                      : h(GroupAvatar, { group: activeGroup, size: 42 }),
+                    h(
+                      'button',
+                      {
+                        type: 'button',
+                        className: 'bt-back-btn',
+                        'aria-label': uiT('返回'),
+                        title: uiT('返回'),
+                        onClick: () => { try { appCtx && appCtx.layout && appCtx.layout.toggleSidebar && appCtx.layout.toggleSidebar(); } catch { /* shell without a sidebar */ } },
+                      },
+                      h(
+                        'svg',
+                        { width: 24, height: 24, viewBox: '0 0 24 24', fill: 'none', stroke: 'currentColor', strokeWidth: 2, strokeLinecap: 'round', strokeLinejoin: 'round', 'aria-hidden': true, focusable: false },
+                        h('path', { d: 'M15 5l-7 7 7 7' }),
+                      ),
+                    ),
+                    h(
+                      'span',
+                      { className: 'bt-header-avatar', 'aria-hidden': true },
+                      activeIsDirect
+                        ? h(Avatar, { bot: activeDirectBot, name: activeDirectBot ? activeDirectBot.name : activeGroup.title, size: 42 })
+                        : h(GroupAvatar, { group: activeGroup, size: 42 }),
+                    ),
                     h(
                       'div',
-                      { style: { flex: 1, minWidth: 0 } },
+                      { className: 'bt-chat-head-main', style: { flex: 1, minWidth: 0 } },
                       h(
                         'div',
-                        { style: S.chatTitleRow },
-                        h('div', { style: S.chatTitle, title: activeGroup.title, raw: true }, activeGroup.title),
+                        { className: 'bt-chat-title-row', style: S.chatTitleRow },
+                        h('div', { className: 'bt-chat-title', style: S.chatTitle, title: activeGroup.title, raw: true }, activeGroup.title),
+                        !activeIsDirect && members.length > 0
+                          ? h('span', { className: 'bt-chat-count' }, '(' + members.length + ')')
+                          : null,
                         runningMembers.length > 0
                           ? h(
                               'span',
@@ -13081,17 +14159,17 @@ button.bt-discussion-tip:hover .bt-discussion-tip-text { color: var(--bt-text-2)
                             )
                           : null,
                       ),
-                      h('div', { style: S.chatTopic, title: headerSubtitle, raw: true }, headerSubtitle),
+                      h('div', { className: 'bt-chat-topic', title: headerSubtitle, raw: true }, headerSubtitle),
                     ),
                     h(
                       'div',
-                      { style: S.headerActions },
+                      { className: 'bt-header-actions', style: S.headerActions },
                       activeIsDirect
                         ? h(
                             'button',
                             {
                               type: 'button',
-                              className: 'bt-header-btn',
+                              className: 'bt-header-btn bt-edit-bot-btn',
                               style: S.headerBtn,
                               onClick: () => activeDirectBot && openBotEdit(activeDirectBot),
                               title: '编辑这个 Bot',
@@ -13368,7 +14446,9 @@ button.bt-discussion-tip:hover .bt-discussion-tip-text { color: var(--bt-text-2)
                   onCreateGroup: () => openGroupCreate(),
                   onGuide: () => dispatch({ type: 'dialog', dialog: { kind: 'getting-started' } }),
                   sidebarOpen: mobileSidebarOpen,
-                  onOpenSidebar: () => {
+                  // With the host sidebar providing the list there is no in-page
+                  // rail to open, so the welcome screen drops its menu trigger.
+                  onOpenSidebar: hostSidebar ? undefined : () => {
                     if (state.sidebarCollapsed) dispatch({ type: 'toggleSidebar' });
                     setMobileSidebarOpen(true);
                   },
@@ -13521,7 +14601,7 @@ button.bt-discussion-tip:hover .bt-discussion-tip-text { color: var(--bt-text-2)
               hasCurrentDiscussion && currentDiscussion.discussionId === dialog.discussionId
                 ? h(DiscussionProgress, { key: currentDiscussion.discussionId, contextId: currentDiscussion.discussionId + '-detail', discussion: currentDiscussion, group: activeGroup, members, bots: state.bots, messages, onUpdated: updateDiscussion, onConversationError: mergeConversationError }) : null,
               h(DiscussionResult, { key: dialog.discussionId, discussion: currentDiscussion?.discussionId === dialog.discussionId ? currentDiscussion : null, discussionId: dialog.discussionId, mode: dialog.mode, group: activeGroup, bots: state.bots, deletedMessageIds: state.deletedMessageIdsByGroup[activeGroup.groupId], onUpdated: updateDiscussion, onJumpToMessage: jumpToDiscussionMessage, initiallyExpanded: true })) : null,
-        state.loading ? h('div', { className: 'bt-root', style: { ...S.overlay, background: 'var(--bt-loading)' } }, h('div', { style: { fontSize: 13, color: 'var(--bt-text-2)' } }, '加载 Bot Team…')) : null,
+        state.loading ? h('div', { className: 'bt-root', style: { ...S.overlay, position: 'absolute', background: 'var(--bt-loading)' } }, h('div', { style: { fontSize: 13, color: 'var(--bt-text-2)' } }, '加载 Bot Team…')) : null,
       );
       // Keep the chat mounted so returning restores its draft, scroll and source
       // message. The execution drawer unmounts while this distinct page is open.
@@ -13540,6 +14620,149 @@ button.bt-discussion-tip:hover .bt-discussion-tip-text { color: var(--bt-text-2)
           onOpenNativeSession: openBotHistory,
         }) : null,
       );
+    }
+
+    // ── host shell wiring ─────────────────────────────────────────────────
+    /**
+     * Install the daily landing and the sidebar choreography on the running
+     * shell. Everything here is advisory: a missing shell API degrades to the
+     * stock host behaviour instead of failing the whole plugin.
+     * @param ctx - client root context.
+     * @returns disposer releasing every subscription it took.
+     */
+    /**
+     * Whether the migration config opts into the Bot Team daily landing. Only an
+     * explicit `config.defaultLanding === 'bot-team'` may move the shell's own
+     * default; anything else (including a missing config) keeps the native one.
+     * @param payload - bootstrap payload, or anything shaped like it.
+     * @returns true when the landing is explicitly enabled.
+     */
+    function landingEnabled(payload) {
+      const config = payload && typeof payload === 'object' ? payload.config : null;
+      return !!config && typeof config === 'object' && config.defaultLanding === 'bot-team';
+    }
+
+    /**
+     * Gate the daily landing on the migration config, then hand over to the
+     * shell wiring. The bootstrap read is the only network call; an unreadable
+     * or disabled config leaves the host shell completely untouched.
+     * @param ctx - client root context.
+     * @returns disposer releasing the wiring, if it ever started.
+     */
+    function installHostNavigation(ctx) {
+      const layout = ctx && ctx.layout;
+      if (!layout || typeof layout.selectPanel !== 'function'
+        || !ctx.slots || typeof ctx.slots.entries !== 'function') return () => {};
+      let disposeNavigation = null;
+      let disposed = false;
+      const controller = typeof AbortController === 'function' ? new AbortController() : null;
+      Promise.resolve()
+        .then(() => api.bootstrap(controller ? controller.signal : undefined))
+        .then((payload) => {
+          if (disposed || !landingEnabled(payload)) return;
+          disposeNavigation = startHostNavigation(ctx, layout);
+        })
+        .catch(() => { /* an unreadable bootstrap keeps the native default */ });
+      return () => {
+        disposed = true;
+        if (controller) controller.abort();
+        if (disposeNavigation) disposeNavigation();
+      };
+    }
+
+    /**
+     * The enabled form of {@link installHostNavigation}: boot landing, sidebar
+     * choreography, and memory of the user's own panel pick.
+     * @param ctx - client root context.
+     * @param layout - the shell's layout face (`ctx.layout`).
+     * @returns disposer releasing every subscription it took.
+     */
+    function startHostNavigation(ctx, layout) {
+      // Public API exposes the sidebar write (`toggleSidebar`) but not its
+      // folded state, so the frame's own rendered marker is the observation
+      // point: the shell overlay seat is always painted and the frame element
+      // is its parent.
+      const readCollapsed = () => {
+        if (typeof document === 'undefined' || typeof document.querySelector !== 'function') return null;
+        const shell = document.querySelector('[data-shell-overlay]');
+        const frame = shell && shell.parentElement;
+        if (!frame || typeof frame.hasAttribute !== 'function') return null;
+        return frame.hasAttribute('data-sidebar-collapsed');
+      };
+      const host = {
+        pageKey: PAGE_KEY,
+        isNarrow: () => typeof window === 'undefined' || !(window.innerWidth >= HOST_SIDEBAR_AUTO_COLLAPSE),
+        readCollapsed,
+        collapse: () => { if (readCollapsed() !== true) layout.toggleSidebar(); },
+        expand: () => { if (readCollapsed() === true) layout.toggleSidebar(); },
+      };
+      const navigation = createHostNavController(host);
+      const installedPanels = () => ctx.slots.entries('main').flatMap((entry) => {
+        const key = entry && entry.options ? entry.options.key : undefined;
+        return typeof key === 'string' ? [key] : [];
+      });
+      // The host restores or creates the main Session asynchronously and the
+      // slot registration lands on its own schedule, so the default is retried
+      // for a short window instead of assuming either order.
+      let tries = 0;
+      let ownPanelPending = null;
+      const settle = () => {
+        const choice = bootPanelChoice(readHostPanelChoice(), installedPanels(), PAGE_KEY);
+        if (choice === null) {
+          if (!installedPanels().includes(PAGE_KEY) && tries++ < 40 && typeof requestAnimationFrame === 'function') {
+            requestAnimationFrame(settle);
+          }
+          return;
+        }
+        if (ownPanelPending === null) ownPanelPending = choice;
+        try {
+          layout.selectPanel(choice);
+        } catch {
+          // The panel is not ready yet; drop the bookkeeping and try next frame.
+          ownPanelPending = null;
+          if (tries++ < 40 && typeof requestAnimationFrame === 'function') requestAnimationFrame(settle);
+          return;
+        }
+        navigation.boot();
+      };
+      if (typeof requestAnimationFrame === 'function') requestAnimationFrame(settle); else settle();
+
+      const unsubscribePanel = layout.panelInfo && typeof layout.panelInfo.subscribe === 'function'
+        ? layout.panelInfo.subscribe(() => {
+            const panelId = layout.panelInfo.getSnapshot().activePanelId;
+            if (ownPanelPending !== null) {
+              const own = ownPanelPending;
+              ownPanelPending = null;
+              if (panelId === own) return; // our own boot default, not a user pick
+            }
+            persistHostPanelChoice(typeof panelId === 'string' ? panelId : '');
+            if (navigation.state().bootstrapped) navigation.panel(typeof panelId === 'string' ? panelId : null);
+          })
+        : null;
+
+      // The boot selection may already have landed before this subscription
+      // (a synchronous renderer): settle it so the first user pick is never
+      // mistaken for our own.
+      if (ownPanelPending !== null && layout.panelInfo && layout.panelInfo.getSnapshot().activePanelId === ownPanelPending) {
+        ownPanelPending = null;
+      }
+      const sessions = typeof ctx.get === 'function' ? ctx.get('sessions') : null;
+      const workspaces = typeof ctx.get === 'function' ? ctx.get('workspaces') : null;
+      const syncSelection = () => {
+        if (!navigation.state().bootstrapped) return;
+        const list = sessions && sessions.list ? sessions.list.getSnapshot() : null;
+        const snapshot = workspaces && workspaces.list ? workspaces.list.getSnapshot() : null;
+        navigation.selection(activeProjectId(list, snapshot));
+      };
+      const unsubscribeSessions = sessions && sessions.list && typeof sessions.list.subscribe === 'function'
+        ? sessions.list.subscribe(syncSelection) : null;
+      const unsubscribeWorkspaces = workspaces && workspaces.list && typeof workspaces.list.subscribe === 'function'
+        ? workspaces.list.subscribe(syncSelection) : null;
+      return () => {
+        if (unsubscribePanel) unsubscribePanel();
+        if (unsubscribeSessions) unsubscribeSessions();
+        if (unsubscribeWorkspaces) unsubscribeWorkspaces();
+      };
     }
 
     // ── sidebar icon ──────────────────────────────────────────────────────
@@ -13568,6 +14791,15 @@ button.bt-discussion-tip:hover .bt-discussion-tip-text { color: var(--bt-text-2)
         ctx.slots.inject('sidebar.panellist', () =>
           ctx.slots.register({ name: 'sidebar.panellist', id: PAGE_KEY, order: 40, label: 'Bot Team' }, PanelIcon),
         );
+        // 智能体团队 tab: ui-sidebar declares `sidebar.teams` as the region under
+        // the 工作区 / 智能体团队 switch and renders one occupant there, exactly
+        // like `sidebar.workspaces`. `inject` waits for that declaration, so a
+        // shell without the slot registers nothing and keeps today's behavior
+        // (the tab still opens this panel, list included).
+        ctx.slots.inject('sidebar.teams', () =>
+          ctx.slots.register({ name: 'sidebar.teams', locale: LOCALE_NS }, TeamsSidebarSection),
+        );
+        ctx.effect(() => installHostNavigation(ctx), 'bot-team: host navigation defaults');
       },
     };
   },
