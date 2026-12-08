@@ -4,7 +4,6 @@
 
 `版本 1.3.0` · `MIT` · `DSH 0.2.1-rc.x` · `npm dsh-bot-team`
 
-![Bot Team 首次使用欢迎页：创建 Bot、创建群聊与快速上手（深色）](<https://raw.githubusercontent.com/shper/dsh-bot-team/main/docs/assets/home-dark.png>)
 
 *当前客户端的真实 React 浏览器截图，使用隔离的模拟 API 数据。*
 
@@ -84,7 +83,7 @@ dsh plugin --profile <profile> add dsh-bot-team@1.3.0
 
 安装后同样要重新加载 Host 模块（disable→enable 或重启）。
 
-> `1.3.0` 是当前源码版本；npm 上的公开发行版需按 [发布指南](https://github.com/shper/dsh-bot-team/blob/main/docs/%E5%8F%91%E5%B8%83%E6%8C%87%E5%8D%97.md) 执行 `npm publish`。在发布前安装本机源码，请用本地目录路径。
+> `1.3.2` 是当前源码版本；npm 上的公开发行版需按 [发布指南](https://github.com/shper/dsh-bot-team/blob/main/docs/%E5%8F%91%E5%B8%83%E6%8C%87%E5%8D%97.md) 执行 `npm publish`。在发布前安装本机源码，请用本地目录路径。
 
 ### 从源码
 
@@ -117,7 +116,6 @@ npm install
 <details>
 <summary>浅色欢迎页（当前实现）</summary>
 
-![Bot Team 首次使用欢迎页（浅色）](<https://raw.githubusercontent.com/shper/dsh-bot-team/main/docs/assets/home-light.png>)
 
 同样来自当前客户端的真实 React 浏览器渲染，API 使用隔离的模拟数据。
 
@@ -220,13 +218,14 @@ npm pack --dry-run   # 查看真正会被发布的文件
 - [完整功能、HTTP 通道与配置](https://github.com/shper/dsh-bot-team/blob/main/docs/%E9%85%8D%E7%BD%AE%E4%B8%8E%E6%8E%A5%E5%8F%A3.md)
 - [使用指南](https://github.com/shper/dsh-bot-team/blob/main/docs/%E4%BD%BF%E7%94%A8%E6%8C%87%E5%8D%97.md)
 - [讨论与辩论：流程、工具、API 与恢复边界](<https://github.com/shper/dsh-bot-team/blob/main/docs/%E8%AE%A8%E8%AE%BA%E4%B8%8E%E8%BE%A9%E8%AE%BA.md>)（1.3.0 源码版本）
+- [顾问身份、结果投影与文件交付](docs/advisor-identity.md)
 - [发布指南](https://github.com/shper/dsh-bot-team/blob/main/docs/%E5%8F%91%E5%B8%83%E6%8C%87%E5%8D%97.md)
 - [升级检查清单](https://github.com/shper/dsh-bot-team/blob/main/docs/%E5%8D%87%E7%BA%A7%E6%A3%80%E6%9F%A5%E6%B8%85%E5%8D%95.md)
 - [消息执行过程](https://github.com/shper/dsh-bot-team/blob/main/docs/%E6%B6%88%E6%81%AF%E6%89%A7%E8%A1%8C%E8%BF%87%E7%A8%8B.md)
 - [后台会话与完整日志](https://github.com/shper/dsh-bot-team/blob/main/docs/%E5%8E%9F%E7%94%9F%E4%BC%9A%E8%AF%9D%E4%B8%8E%E5%AE%8C%E6%95%B4%E6%97%A5%E5%BF%97.md)
 - [新建会话：数据模型与接口](https://github.com/shper/dsh-bot-team/blob/main/docs/%E6%96%B0%E5%BB%BA%E4%BC%9A%E8%AF%9D.md)
 
-当前源码版本为 `1.3.0`；各版本修改见 [CHANGELOG](CHANGELOG.md)，详细提交与历史验收记录可通过 Git 历史查阅。临时预览、调研副本和一次性工具不纳入维护目录。
+当前源码版本为 `1.3.2`；各版本修改见 [CHANGELOG](CHANGELOG.md)，详细提交与历史验收记录可通过 Git 历史查阅。临时预览、调研副本和一次性工具不纳入维护目录。
 
 ## License
 

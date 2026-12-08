@@ -7,6 +7,8 @@
  */
 import path from 'node:path';
 import { appendFile, mkdir, stat } from 'node:fs/promises';
+import { createReadStream } from 'node:fs';
+import { Readable } from 'node:stream';
 import { createRequire } from 'node:module';
 
 import { openRepository } from './domain.js';
@@ -14,6 +16,7 @@ import { currentConversationId, conversationIdOf, isCurrentMemberSession } from 
 import { collectNativeConversationBlockers, nativeConversationCapability } from './native-activity.js';
 import { openPluginStorageDomain } from './storage-layout.js';
 import { CHAT_DISPLAY_SETTINGS_KEY, isChatDisplaySettings, normalizeChatDisplaySettings } from './chat-settings.js';
+import { DEFAULT_GROUP_SETTINGS, groupSettingsKey, isGroupSettings, normalizeGroupSettings, readGroupSettings } from './group-settings.js';
 import { Personas } from './personas.js';
 import { AgentPool } from './agents.js';
 import { BackgroundInteractions } from './background-interactions.js';
@@ -153,6 +156,8 @@ export class BotTeamService {
     this.routeDispose = registerRoutes(ctx, this);
     this.toolDispose = null;
     this.disposed = false;
+    this.isReady = false;
+    this.onBeforeReady = null;
 
     this.ready = this.init();
     // Update detection is independent of chat startup and never delays ready.
@@ -231,6 +236,11 @@ export class BotTeamService {
       isBusy: sessionId => this.engine.activeBySession.has(sessionId),
     });
     await this.visibility.ready;
+    if (typeof this.onBeforeReady === 'function') {
+      try { await this.onBeforeReady(); }
+      catch (error) { this.logger?.warn?.('bot-team: identity lineage warmup failed: ' + String(error?.message || error)); }
+    }
+    if (!this.disposed) this.isReady = true;
     this.logger?.info?.(`bot-team: ready (domain bot_team, bots=${this.repo.bots.size}, groups=${this.repo.groups.size})`);
 
     if (this.config.smokeTest) {
@@ -498,6 +508,8 @@ export class BotTeamService {
         botSandbox: this.config.botSandbox,
         botApprovalPolicy: this.config.botApprovalPolicy,
         dailyTokenBudget: this.config.dailyTokenBudget,
+        defaultLanding: this.config.defaultLanding,
+        resultMode: this.config.resultMode,
         schemaVersion: this.repo.schemaVersion(),
       },
       plugin: PLUGIN_INFO,
@@ -887,6 +899,90 @@ export class BotTeamService {
     });
   }
 
+  /**
+   * Download one attachment that a group timeline already references. Bytes
+   * come from the native attachment store; only references published on a
+   * message of that group are exposed.
+   */
+  handleAttachmentHttp(request) {
+    return this.withReady(async () => {
+      const url = new URL(request.url);
+      const groupId = String(url.searchParams.get('groupId') || '');
+      const attachmentId = String(url.searchParams.get('attachmentId') || '');
+      const name = String(url.searchParams.get('name') || '');
+      const rawBytes = url.searchParams.get('bytes');
+      if (!groupId || !attachmentId || !name) return json(fail('invalid-input', '附件参数不完整'), 400);
+      if (!this.repo.getGroup(groupId)) return json(fail('not-found', `群 ${groupId} 不存在`), 404);
+      const requested = rawBytes !== null && /^\d+$/.test(rawBytes) ? Number(rawBytes) : undefined;
+      const bytes = Number.isSafeInteger(requested) && requested >= 0 ? requested : undefined;
+      let published;
+      for (const message of this.repo.messagesOf(groupId)) {
+        published = (message.attachments || []).find(attachment => attachment
+          && attachment.attachmentId === attachmentId && attachment.name === name
+          && (bytes === undefined || attachment.bytes === bytes));
+        if (published) break;
+      }
+      if (!published) return json(fail('not-found', '附件不属于该群消息'), 404);
+      const store = this.attachmentStore();
+      if (!store) return json(fail('unavailable', '附件服务不可用'), 503);
+      const filename = name.replace(/["\\\r\n]/g, '_').slice(0, 120) || 'attachment';
+      const baseHeaders = {
+        'content-type': 'application/octet-stream',
+        'content-disposition': `attachment; filename="attachment"; filename*=UTF-8''${encodeURIComponent(filename)}`,
+        'cache-control': 'no-store',
+      };
+      // Prefer the verified SDK stream (works for non-host-file backends and
+      // validates length/digest), falling back to hostPath for minimal doubles.
+      if (typeof store.readFileStream === 'function') {
+        try {
+          const ref = { attachmentId, name, bytes: published.bytes };
+          const iterable = store.readFileStream(ref, request.signal);
+          const iterator = iterable[Symbol.asyncIterator]();
+          const first = await iterator.next();
+          const stream = new ReadableStream({
+            start(controller) {
+              if (!first.done) controller.enqueue(first.value);
+              else controller.close();
+            },
+            async pull(controller) {
+              try {
+                const step = await iterator.next();
+                if (step.done) controller.close();
+                else controller.enqueue(step.value);
+              } catch (err) { controller.error(err); }
+            },
+            async cancel() { try { await iterator.return?.(); } catch { /* noop */ } },
+          });
+          return new Response(stream, {
+            headers: {
+              ...baseHeaders,
+              ...(Number.isSafeInteger(published.bytes) && published.bytes >= 0
+                ? { 'content-length': String(published.bytes) } : {}),
+            },
+          });
+        } catch {
+          return json(fail('not-found', '附件不可用'), 404);
+        }
+      }
+      let hostPath;
+      try {
+        hostPath = store.fileHostPath?.({ attachmentId, name, bytes: published.bytes });
+      } catch {
+        return json(fail('not-found', '附件不可用'), 404);
+      }
+      if (typeof hostPath !== 'string' || !hostPath) return json(fail('not-found', '附件不可用'), 404);
+      let info;
+      try { info = await stat(hostPath); } catch { return json(fail('not-found', '附件文件不存在'), 404); }
+      if (!info.isFile()) return json(fail('not-found', '附件文件不存在'), 404);
+      return new Response(Readable.toWeb(createReadStream(hostPath)), {
+        headers: {
+          ...baseHeaders,
+          'content-length': String(info.size),
+        },
+      });
+    });
+  }
+
   /** User-invocable skills for the group workspace, read through a bot's agent scope. */
   handleSkillsHttp(request) {
     return this.withReady(async () => {
@@ -1051,6 +1147,8 @@ export class BotTeamService {
         return this.updateGroup(input);
       case 'group.workspace.set':
         return this.setGroupWorkspace(input);
+      case 'group.settings.update':
+        return this.updateGroupSettings(input);
       case 'group.delete':
         return this.deleteGroup(input);
       case 'group.reorder':
@@ -1139,6 +1237,27 @@ export class BotTeamService {
       this.bus.emit(group.groupId, { type: 'settings.updated', chatDisplaySettings: next });
     }
     return { chatDisplaySettings: next };
+  }
+
+  /** Per-group chat behavior preferences (`group-settings:<groupId>`). */
+  getGroupSettings(groupId) {
+    return readGroupSettings(this.repo, groupId);
+  }
+
+  async updateGroupSettings({ groupId, settings }) {
+    const group = this.repo.getGroup(String(groupId || ''));
+    if (!group) throw new ServiceError('not-found', '群不存在');
+    if (isDirectGroup(group)) {
+      // A direct chat always targets its single bot; the switch cannot apply.
+      throw new ServiceError('invalid-input', '单聊固定派发给唯一 Bot，不需要「不 @ 时全员应答」');
+    }
+    if (!isGroupSettings(settings)) {
+      throw new ServiceError('invalid-input', '群设置无效：replyAllWithoutMention 须为布尔值');
+    }
+    const next = normalizeGroupSettings(settings);
+    await this.repo.putMeta(groupSettingsKey(group.groupId), next);
+    this.bus.emit(group.groupId, { type: 'settings.updated', groupId: group.groupId, groupSettings: next });
+    return { groupId: group.groupId, groupSettings: next };
   }
 
   isTaskReady(task) {
@@ -3168,6 +3287,7 @@ export class BotTeamService {
   async dispose() {
     if (this.disposed) return;
     this.disposed = true;
+    this.isReady = false;
     this.updateChecker?.dispose();
     try {
       await this.routeDispose?.();
