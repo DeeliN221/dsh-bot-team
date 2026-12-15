@@ -432,14 +432,22 @@ test('group task history, annotation revision, handoff retries and late delivery
     await service.onTaskJobFinished(job, message, 'done');
     return message.messageId;
   };
-  service.engine.createMessage({ groupId, author: { type: 'human', name: 'User' }, text: 'Question' });
+  const realDateNow = Date.now;
+  const sameTime = 1_800_000_000_000;
+  t.after(() => { Date.now = realDateNow; });
+  const atSameTime = async action => {
+    Date.now = () => sameTime;
+    try { return await action(); }
+    finally { Date.now = realDateNow; }
+  };
+  await atSameTime(() => service.engine.createMessage({ groupId, author: { type: 'human', name: 'User' }, text: 'Question' }));
   await call('dispatch');
   assert.equal((await call('inspect')).live, 'unknown');
-  const deliveryId = await deliver(jobs[0], 'old\ncontext');
+  const deliveryId = await atSameTime(() => deliver(jobs[0], 'old\ncontext'));
   assert.equal((await call('source', { messageId: deliveryId })).text, 'old\ncontext');
   const notes = ['one', 'two', 'three'].map(text => ({ text, excerpt: 'old' }));
   await assert.rejects(call('annotate', { deliveryId, notes: [{ text: 'one', excerpt: 'missing' }] }));
-  const revision = await call('annotate', { deliveryId, notes });
+  const revision = await atSameTime(() => call('annotate', { deliveryId, notes }));
   assert.equal(jobs.length, 2);
   assert.equal(revision.notes.length, 3);
   fail = true;
@@ -461,17 +469,21 @@ test('group task history, annotation revision, handoff retries and late delivery
   assert.equal((await call('inspect')).task.handoff.state, 'waiting');
   await service.onTaskJobFinished(jobs[2], null, 'claimed');
   assert.equal((await call('inspect')).task.handoff.state, 'confirmed');
-  const latest = await deliver(jobs[2], 'context\nnew');
-  await deliver(jobs[1], 'late');
+  const latest = await atSameTime(() => deliver(jobs[2], 'context\nnew'));
+  await atSameTime(() => deliver(jobs[1], 'late'));
   await assert.rejects(call('accept', { deliveryId }), /版本已变化/);
-  await call('accept');
+  await atSameTime(() => call('accept'));
   for (const n of revision.notes.slice(0, 2)) await call('resolve', { noteId: n.id, resolved: true });
   const result = await call('inspect');
+  assert.ok(result.entries.every(entry => entry.at === sameTime));
   assert.equal(result.task.notes.filter(n => !n.resolved).length, 1);
   assert.equal(result.task.deliverableMessageId, latest);
   assert.deepEqual(result.versions, ['old\ncontext', 'context\nnew']);
   assert.deepEqual(result.entries.map(e => e.kind), ['question', 'delivery', 'changes', 'delivery', 'accepted']);
   assert.equal(result.entries.find(e => e.kind === 'changes').messageId, deliveryId);
+  const acceptedEntry = result.entries.find(e => e.kind === 'accepted');
+  assert.equal(acceptedEntry.version, 2);
+  assert.equal(acceptedEntry.messageId, latest);
   await call('resolve', { noteId: revision.notes[0].id, resolved: false });
   assert.equal((await call('inspect')).task.notes.filter(n => !n.resolved).length, 2);
   await service.repo.deleteMessage(deliveryId);

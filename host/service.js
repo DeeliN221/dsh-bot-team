@@ -1537,16 +1537,30 @@ export class BotTeamService {
     }
     if (action === 'task.inspect') {
       const deliveries = this.deliveryHistory(task);
-      const entries = deliveries.map((item, i) => ({ ...item, kind: 'delivery', version: i + 1 }));
-      for (const item of task.decisions || []) entries.push({ ...item, version: deliveries.findIndex(d => d.messageId === item.messageId) + 1 });
-      for (const m of this.repo.messagesOf(task.groupId)) {
-        if (!this.isCurrentRecord(m)) continue;
-        if (m.author?.type === 'human' && !m.meta?.reviewOf) entries.push({ kind: 'question', at: m.createdAt, messageId: m.messageId });
+      const messages = this.repo.messagesOf(task.groupId).filter(m => this.isCurrentRecord(m));
+      const messageById = new Map(messages.map(m => [m.messageId, m]));
+      const orderedEntries = [];
+      const addEntry = (entry, anchorId, phase = 0) => {
+        const at = Number(entry.at);
+        const seq = Number(messageById.get(anchorId)?.seq);
+        orderedEntries.push({ entry, at: Number.isFinite(at) ? at : Number.MAX_SAFE_INTEGER,
+          seq: Number.isFinite(seq) ? seq : null, phase, order: orderedEntries.length });
+      };
+      deliveries.forEach((item, i) => addEntry({ ...item, kind: 'delivery', version: i + 1 }, item.messageId));
+      for (const item of task.decisions || []) {
+        const version = deliveries.findIndex(d => d.messageId === item.messageId) + 1;
+        const anchorId = item.replyId && messageById.has(item.replyId) ? item.replyId : item.messageId;
+        addEntry({ ...item, version }, anchorId, anchorId === item.messageId ? 1 : 0);
+      }
+      for (const m of messages) {
+        if (m.author?.type === 'human' && !m.meta?.reviewOf) {
+          addEntry({ kind: 'question', at: m.createdAt, messageId: m.messageId }, m.messageId);
+        }
         if (m.meta?.taskId !== task.taskId || !m.meta.reviewOf || m.author?.type !== 'bot' || m.status !== 'done') continue;
         const version = deliveries.findIndex(d => d.messageId === m.meta.reviewOf) + 1;
         if (!version || (task.decisions || []).some(d => d.replyId === m.messageId)) continue;
-        entries.push({ kind: m.meta.verdict === 'changes' ? 'changes' : 'review', at: m.createdAt, version,
-          messageId: m.meta.verdict === 'changes' ? m.meta.reviewOf : m.messageId });
+        addEntry({ kind: m.meta.verdict === 'changes' ? 'changes' : 'review', at: m.createdAt, version,
+          messageId: m.meta.verdict === 'changes' ? m.meta.reviewOf : m.messageId }, m.messageId);
       }
       const queue = this.engine.queueSnapshot(task.groupId);
       const job = [...this.engine.running.values()].find(j => j.meta?.taskId === task.taskId && !j.finished);
@@ -1557,7 +1571,11 @@ export class BotTeamService {
         return m && m.groupId === task.groupId && this.isCurrentRecord(m) ? m.text : null;
       });
       const { version, text, outdated } = this.taskAgreement(task);
-      return { task, agreement: { version, text, outdated }, entries: entries.sort((a,b) => a.at - b.at), versions, live,
+      // Message sequence breaks millisecond ties; manual decisions follow their delivery.
+      const entries = orderedEntries.sort((a, b) => a.at - b.at ||
+        (a.seq ?? Number.MAX_SAFE_INTEGER) - (b.seq ?? Number.MAX_SAFE_INTEGER) ||
+        a.phase - b.phase || a.order - b.order).map(item => item.entry);
+      return { task, agreement: { version, text, outdated }, entries, versions, live,
         confirmedAt: live === 'unknown' ? task.confirmedAt : now() };
     }
     if (action === 'task.handoff') {
