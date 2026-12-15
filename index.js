@@ -21,6 +21,9 @@ export function apply(ctx, rawConfig = {}) {
   const config = resolveConfig(rawConfig && typeof rawConfig === 'object' ? rawConfig : {});
   const service = new BotTeamService(ctx, config);
   ctx.effect(() => () => service.dispose(), 'bot-team lifecycle');
+  ctx.effect(() => ctx.provide('botTeamTaskSearch', Object.freeze({
+    list: () => service.taskSearchRows(),
+  })), 'bot-team task search');
   // Identity is read through the live service; `isReady` flips true only after
   // migrations, pool.ready, recovery, and lineage warmup finish.
   const identity = createIdentityService(ctx, () => service);

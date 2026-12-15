@@ -6,7 +6,8 @@ import path from 'node:path';
 import { BotTeamService, PLUGIN_INFO } from '../host/service.js';
 import { offlineUpdateDependencies } from './update-check-fixture.js';
 import { resolveConfig } from '../host/util.js';
-import { loadClient, walk } from './client-harness.js';
+import { loadClient, walk, text } from './client-harness.js';
+import { buildTurnPrompt, buildTaskPrompt, buildTaskRevisionPrompt } from '../host/prompt.js';
 
 /** The DSH services the Host half touches during startup (no agents are run). */
 function fakeCtx(storageRoot) {
@@ -310,4 +311,207 @@ test('the real service boots, registers its routes/tools, and drives direct chat
     await service.dispose();
     await rm(home, { recursive: true, force: true });
   }
+});
+
+test('manual exceptions are scoped to a reviewed task and never enter bot context', async t => {
+  const home = await mkdtemp(path.join(os.tmpdir(), 'bot-team-agreement-'));
+  const { ctx } = fakeCtx(path.join(home, 'storages'));
+  const service = new BotTeamService(ctx, resolveConfig({
+    dataDir: path.join(home, 'data'), defaultCwd: home, migrateLegacyLayout: false,
+  }), offlineUpdateDependencies);
+  t.after(async () => { await service.dispose(); await rm(home, { recursive: true, force: true }); });
+  await service.ready;
+  const { repo } = service;
+  const { botId } = await service.dispatch('bot.create', { name: 'Alice', provider: 'deepseek', model: 'deepseek-chat' });
+  const group = async title => {
+    const { groupId } = await service.dispatch('group.create', { title });
+    const { membershipId } = await service.dispatch('member.add', { botId, groupId });
+    return { groupId, assigneeMembershipId: membershipId, title: 'Update', acceptance: 'Update all' };
+  };
+  const first = await group('One');
+  const original = await service.dispatch('task.create', first);
+  const { groupId, taskId } = original;
+  const inspect = task => service.dispatch('task.inspect', { groupId: task.groupId, taskId: task.taskId });
+  const initial = (await inspect(original)).agreement;
+  const write = extra => service.dispatch('task.agreement', { groupId, taskId, scope: 'task', version: initial.version,
+    operation: 'confirm', text: 'keep-private-card', ...extra });
+  for (const invalid of [{ operation: 'suggest' }, { scope: 'workspace' }, { text: ' ' }, { text: 'x'.repeat(2001) }]) {
+    await assert.rejects(write(invalid), { code: 'invalid-input' });
+  }
+  assert.equal(repo.getMeta('task-agreement:' + taskId), undefined);
+  const results = await Promise.allSettled([write(), write()]);
+  assert.equal(results.filter(r => r.status === 'fulfilled').length, 1);
+  const saved = (await inspect(original)).agreement;
+  assert.equal(saved.text, 'keep-private-card');
+  const priorGroup = structuredClone(repo.getGroup(groupId));
+  await repo.putGroup({ ...priorGroup, workspaceCwd: path.join(home, 'other-project') });
+  assert.equal((await inspect(original)).agreement.text, '');
+  await assert.rejects(write({ version: saved.version }), { code: 'invalid-input' });
+  await repo.putGroup(priorGroup);
+  const second = await service.dispatch('task.create', first);
+  const other = await service.dispatch('task.create', await group('Two'));
+  await assert.rejects(write({ groupId: other.groupId }), { code: 'not-found' });
+  for (const task of [second, other]) {
+    assert.equal((await inspect(task)).agreement.text, '');
+    await assert.rejects(write({ groupId: task.groupId, taskId: task.taskId }), { code: 'invalid-input' });
+  }
+  for (const task of [original, second, other]) {
+    const params = { repo, botId, groupId: task.groupId, task: repo.getTask(task.taskId), contextMessages: repo.messagesOf(task.groupId) };
+    for (const build of [buildTurnPrompt, buildTaskPrompt, buildTaskRevisionPrompt]) assert.doesNotMatch(build(params), /keep-private-card/);
+    assert.doesNotMatch(JSON.stringify([params.task, service.taskSearchRows(), service.listTasks(task.groupId)]), /keep-private-card/);
+  }
+  await service.dispatch('task.update', { groupId, taskId, acceptance: 'Changed' });
+  await assert.rejects(write({ version: saved.version }), { code: 'invalid-input' });
+  const changed = (await inspect(original)).agreement;
+  assert.equal(changed.outdated, true);
+  await write({ version: changed.version, text: 'updated exception' });
+  const edited = (await inspect(original)).agreement;
+  assert.equal(edited.text, 'updated exception');
+  assert.equal(edited.outdated, false);
+  await write({ operation: 'revoke', version: edited.version });
+  assert.equal((await inspect(original)).agreement.text, '');
+  assert.equal(repo.getMeta('task-agreement:' + taskId).text, '');
+  await assert.rejects(write(), { code: 'invalid-input' });
+  await repo.commitConversation(groupId, { requestId: 'next', expectedConversationId: original.conversationId });
+  await assert.rejects(inspect(original), { code: 'historical-target' });
+  const fresh = await service.dispatch('task.create', first);
+  assert.equal((await inspect(fresh)).agreement.text, '');
+  assert.doesNotMatch(buildTurnPrompt({ repo, botId, groupId, contextMessages: repo.messagesOf(groupId) }), /keep-private-card|updated exception/);
+  await repo.deleteTask(taskId);
+  assert.equal(repo.getMeta('task-agreement:' + taskId), undefined);
+});
+
+test('rejecting a manual draft never sends an action', () => {
+  const client = loadClient();
+  const writes = [];
+  const props = { task: { description: 'Original' }, agreement: { version: 'v', text: '' },
+    button: (label, onClick, disabled) => ({ type: 'button', props: { onClick, disabled, children: label } }),
+    mutate: (name, payload) => writes.push([name, payload]) };
+  const panel = () => client.render(client.TaskAgreement, props);
+  const field = () => walk(panel()).find(node => node.type === 'textarea');
+  const click = label => walk(panel()).find(node => node.type === 'button' && text(node) === label).props.onClick();
+  assert.match(text(panel()), /Original/);
+  field().props.onChange({ target: { value: 'draft' } });
+  click('拒绝修改');
+  assert.equal(field().props.value, '');
+  assert.equal(writes.length, 0);
+  field().props.onChange({ target: { value: 'edited' } });
+  click('确认保存');
+  assert.deepEqual(JSON.parse(JSON.stringify(writes)), [['agreement', { operation: 'confirm', scope: 'task', version: 'v', text: 'edited' }]]);
+});
+
+test('group task history, annotation revision, handoff retries and late delivery', async t => {
+  const home = await mkdtemp(path.join(os.tmpdir(), 'bot-team-history-'));
+  const { ctx } = fakeCtx(path.join(home, 'storages'));
+  const service = new BotTeamService(ctx, resolveConfig({
+    dataDir: path.join(home, 'data'), defaultCwd: home, migrateLegacyLayout: false,
+  }), offlineUpdateDependencies);
+  t.after(async () => { await service.dispose(); await rm(home, { recursive: true, force: true }); });
+  await service.ready;
+  const { groupId, workspaceCwd } = await service.dispatch('group.create', { title: 'Group' });
+  const ids = [];
+  for (const name of ['Alice', 'Bob']) {
+    const { botId } = await service.dispatch('bot.create', { name, provider: 'deepseek', model: 'deepseek-chat' });
+    ids.push((await service.dispatch('member.add', { groupId, botId })).membershipId);
+  }
+  const { taskId } = await service.dispatch('task.create', { groupId, title: 'Review', description: 'Update\n分支：fix/one', assigneeMembershipId: ids[0] });
+  const [row] = service.taskSearchRows();
+  assert.deepEqual(row, { id: taskId, groupId, title: 'Review', groupTitle: 'Group', branch: 'fix/one', cwd: workspaceCwd, updatedAt: row.updatedAt, status: 'pending' });
+  assert.ok(row.updatedAt > 1e12);
+  const call = (name, extra) => service.dispatch('task.' + name, { groupId, taskId, ...extra });
+  const jobs = [];
+  let fail = false;
+  service.engine.enqueueTaskTurn = ({ phase }) => {
+    if (fail) throw new Error('Cannot start');
+    const task = service.repo.getTask(taskId);
+    jobs.push({ kind: phase === 'revision' ? 'task_revision' : 'task', groupId, membershipId: task.assigneeMembershipId, meta: { taskId, attemptId: task.attemptId } });
+    return jobs.at(-1);
+  };
+  const deliver = async (job, text) => {
+    const message = service.engine.createMessage({ groupId, author: { type: 'bot', name: 'Bot' }, kind: 'task', status: 'done', text, meta: job.meta });
+    await service.onTaskJobFinished(job, message, 'done');
+    return message.messageId;
+  };
+  service.engine.createMessage({ groupId, author: { type: 'human', name: 'User' }, text: 'Question' });
+  await call('dispatch');
+  assert.equal((await call('inspect')).live, 'unknown');
+  const deliveryId = await deliver(jobs[0], 'old\ncontext');
+  assert.equal((await call('source', { messageId: deliveryId })).text, 'old\ncontext');
+  const notes = ['one', 'two', 'three'].map(text => ({ text, excerpt: 'old' }));
+  await assert.rejects(call('annotate', { deliveryId, notes: [{ text: 'one', excerpt: 'missing' }] }));
+  const revision = await call('annotate', { deliveryId, notes });
+  assert.equal(jobs.length, 2);
+  assert.equal(revision.notes.length, 3);
+  fail = true;
+  const handoff = { assigneeMembershipId: ids[1], attemptId: revision.attemptId };
+  await assert.rejects(call('handoff', handoff), /原生活动/);
+  assert.equal(jobs.length, 2);
+  const stopping = (await call('inspect')).task;
+  assert.equal(stopping.handoff.state, 'stopping');
+  ctx.get = name => name === 'botTeamNativeActivity' ? { capability: { supported: true }, collect: () => [] } : undefined;
+  await assert.rejects(call('handoff', { ...handoff, attemptId: stopping.attemptId }), /Cannot start/);
+  const failed = (await call('inspect')).task;
+  assert.equal(failed.handoff.state, 'failed');
+  assert.ok(failed.handoff.stoppedAt);
+  fail = false;
+  const retry = () => call('handoff', { ...handoff, attemptId: failed.attemptId });
+  const retries = await Promise.allSettled([retry(), retry()]);
+  assert.equal(retries.filter(r => r.status === 'fulfilled').length, 1);
+  assert.equal(jobs.length, 3);
+  assert.equal((await call('inspect')).task.handoff.state, 'waiting');
+  await service.onTaskJobFinished(jobs[2], null, 'claimed');
+  assert.equal((await call('inspect')).task.handoff.state, 'confirmed');
+  const latest = await deliver(jobs[2], 'context\nnew');
+  await deliver(jobs[1], 'late');
+  await assert.rejects(call('accept', { deliveryId }), /版本已变化/);
+  await call('accept');
+  for (const n of revision.notes.slice(0, 2)) await call('resolve', { noteId: n.id, resolved: true });
+  const result = await call('inspect');
+  assert.equal(result.task.notes.filter(n => !n.resolved).length, 1);
+  assert.equal(result.task.deliverableMessageId, latest);
+  assert.deepEqual(result.versions, ['old\ncontext', 'context\nnew']);
+  assert.deepEqual(result.entries.map(e => e.kind), ['question', 'delivery', 'changes', 'delivery', 'accepted']);
+  assert.equal(result.entries.find(e => e.kind === 'changes').messageId, deliveryId);
+  await call('resolve', { noteId: revision.notes[0].id, resolved: false });
+  assert.equal((await call('inspect')).task.notes.filter(n => !n.resolved).length, 2);
+  await service.repo.deleteMessage(deliveryId);
+  await assert.rejects(call('source', { messageId: deliveryId }), /原文/);
+  assert.equal((await call('inspect')).versions[0], null);
+});
+
+test('a reconnected queue stays unverified across panel remounts until a new execution record arrives', async () => {
+  const record = { taskId: 't', title: 'Review', attemptId: 'a', status: 'in_progress', confirmedAt: 1234 };
+  const group = { groupId: 'g', tasks: [record] };
+  const requests = [];
+  let live = 'queued';
+  const client = loadClient({ lifecycleEffects: true, fetch: async (_, options) => {
+    requests.push(JSON.parse(options.body).action);
+    return { ok: true, json: async () => ({ ok: true, result: { task: record, entries: [], live, confirmedAt: 1234, versions: ['old\nsame', 'new\nsame'] } }) };
+  } });
+  let state = { ...client.initialState, groups: [group] };
+  const connect = offline => { state = client.reducer(state, { type: 'taskConnection', groupId: 'g', offline }); };
+  const panel = async () => {
+    const props = { group, members: [], bots: [], record, id: 't', connection: state.taskConnection };
+    client.render(client.TaskDetail, props);
+    client.flushEffects();
+    await new Promise(resolve => setImmediate(resolve));
+    return client.render(client.TaskDetail, props);
+  };
+  connect(false);
+  assert.match(text(await panel()), /排队中/);
+  connect(true);
+  assert.match(text(await panel()), /离线，待核实/);
+  client.unmount();
+  assert.match(text(await panel()), /任务记录 · 进行中实时执行 · 离线，待核实最后确认/);
+  connect(false);
+  assert.match(text(await panel()), /实时执行 · 待核实/);
+  client.unmount();
+  const tree = await panel();
+  assert.match(text(tree), /实时执行 · 待核实/);
+  assert.equal(text(walk(tree).find(n => n.type === 'pre')), '− old\n+ new');
+  live = 'running';
+  walk(tree).find(n => n.type === 'button' && text(n) === '核对执行记录').props.onClick();
+  assert.match(text(await panel()), /实时执行 · 执行中/);
+  assert.deepEqual(requests, Array(4).fill('task.inspect'));
+  client.unmount();
 });

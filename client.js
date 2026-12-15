@@ -1086,6 +1086,66 @@ window.__ModuleLoader__.load({
     // from the same keys at registration time; UI_EN lives beside it so a missing
     // entry falls back to Chinese instead of blank text.
     const UI_EN = {
+      "群任务": "Group tasks",
+      "任务详情": "Task details",
+      "验收此版": "Accept this version",
+      "退回此版": "Return this version",
+      "发起修改": "Request revision",
+      "核对执行记录": "Check execution records",
+      "手动维护约定": "Manage agreement manually",
+      "仅本次任务": "This task only",
+      "仅供你核对，不发送给 Bot，也不写入自动记忆。": "For your reference only. Never sent to bots or saved to automatic memory.",
+      "原约定（验收标准）": "Original acceptance criteria",
+      "原约定（任务描述）": "Original task description",
+      "暂无原约定": "No original agreement",
+      "已保存的例外": "Saved exception",
+      "拟增加的例外": "Proposed exception",
+      "修改例外": "Edit exception",
+      "确认保存": "Confirm and save",
+      "拒绝修改": "Discard changes",
+      "撤销例外": "Revoke exception",
+      "原约定已变化，请重新核对后保存。": "The original agreement changed. Review it before saving again.",
+      "约定已变化，请重新核对": "The agreement changed. Review the latest version.",
+      "请确认仅本次任务的例外或撤销已保存的例外": "Confirm the task-only exception or revoke the saved one.",
+      "待核实": "Unverified",
+      "启动中": "Starting",
+      "没有执行": "No active run",
+      "交付": "Delivery",
+      "退回": "Returned",
+      "复查": "Review",
+      "验收通过": "Accepted",
+      "查看旧片段": "Show original excerpt",
+      "定位原文": "Go to source",
+      "重新打开": "Reopen",
+      "确认解决": "Mark resolved",
+      "任务记录": "Task record",
+      "实时执行": "Live execution",
+      "离线，待核实": "Offline \u00b7 unverified",
+      "最后确认": "Last confirmed",
+      "上次进度": "Last progress",
+      "原执行已停止": "Previous run stopped",
+      "原执行待核实": "Previous run unverified",
+      "尚未接手": "Handoff failed",
+      "等待接手确认": "Awaiting acknowledgement",
+      "等待停止确认": "Awaiting stop confirmation",
+      "已接手": "Acknowledged",
+      "当前执行者": "Executor",
+      "尚未确认": "Unconfirmed",
+      "重试交接": "Retry handoff",
+      "交接任务": "Hand off task",
+      "接手者": "New assignee",
+      "停止原执行并交接": "Stop run and hand off",
+      "任务时间线": "Task timeline",
+      "最近两版变化": "Changes since last delivery",
+      "无变化": "No changes",
+      "未解决": "Open",
+      "已解决": "Resolved",
+      "最近交付": "Latest delivery",
+      "原文片段（可选）": "Source excerpt (optional)",
+      "写批注": "Write a comment",
+      "添加批注": "Add comment",
+      "移除": "Remove",
+      "一起发给执行者": "Send all to assignee",
       "1 条原文已删除或不可用": "1 source message was deleted or is unavailable",
       "步骤派发失败": "Step dispatch failed",
       "讨论启动失败": "Discussion failed to start",
@@ -2552,6 +2612,11 @@ window.__ModuleLoader__.load({
             });
           return;
         }
+        if (intent.kind === 'task' && intent.groupId && intent.taskId) {
+          dispatch({ type: 'selectGroup', groupId: intent.groupId });
+          dispatch({ type: 'dialog', dialog: { kind: 'tasks', groupId: intent.groupId, taskId: intent.taskId } });
+          dispatch({ type: 'refreshTick' });
+        }
         if (intent.kind === 'action' && intent.action) dispatch(intent.action);
       };
 
@@ -2941,6 +3006,17 @@ window.__ModuleLoader__.load({
           if (action.startedEpoch !== undefined && previous && previous.epoch !== action.startedEpoch && previous.epoch !== data.epoch) return state;
           if (previous?.epoch === data.epoch && previous.revision > data.revision) return state;
           return { ...state, interactionsByGroup: { ...state.interactionsByGroup, [data.groupId]: data } };
+        }
+        case 'taskConnection': {
+          const previous = state.taskConnection;
+          const lost = { ...previous?.lost };
+          if (action.offline) {
+            const group = state.groups.find(g => g.groupId === action.groupId);
+            for (const item of group?.tasks || []) {
+              if (item.status === 'in_progress') lost[item.taskId] = item.attemptId;
+            }
+          }
+          return { ...state, taskConnection: { groupId: action.groupId, offline: action.offline, epoch: (previous?.epoch || 0) + 1, lost } };
         }
         case 'sse': {
           const frame = action.frame;
@@ -5049,6 +5125,18 @@ body[data-ds-dark-theme] .bt-root {
   color-scheme: dark;
 }
 .bt-root { -webkit-font-smoothing: antialiased; }
+.bt-task-panel { padding:10px; color:var(--bt-text); font-size:13px; line-height:1.55; overflow-wrap:anywhere; border-bottom:1px solid var(--bt-border); min-width:0; }
+.bt-task-panel :is(select,input,textarea) { display:block; width:100%; min-width:0; box-sizing:border-box; padding:6px; margin:6px 0; font:inherit; background:var(--bt-surface); color:inherit; border:1px solid var(--bt-border-strong); border-radius:6px; }
+.bt-task-detail { display:flex; flex-direction:column; gap:6px; }
+.bt-task-detail button { align-self:flex-start; max-width:100%; cursor:pointer; }
+.bt-task-detail button:disabled { opacity:.55; cursor:default; }
+.bt-task-detail summary { cursor:pointer; padding:4px 0; font-weight:500; }
+.bt-task-detail small, .bt-task-events time { color:var(--bt-text-2); font-variant-numeric:tabular-nums; }
+.bt-task-note, .bt-task-detail pre { border-radius:6px; background:var(--bt-bg-soft); padding:8px; margin:5px 0; }
+.bt-task-detail pre, .bt-task-detail blockquote { white-space:pre-wrap; max-height:220px; overflow:auto; font:inherit; margin:4px 0; }
+.bt-task-events { max-height:192px; overflow:auto; }
+.bt-task-events button { display:block; padding:5px 6px; width:100%; text-align:left; border:0; background:none; color:var(--bt-accent); font:inherit; }
+.bt-task-events button:hover { background:var(--bt-accent-soft); }
 .bt-root button { transition: background-color .14s ease, border-color .14s ease, color .14s ease, box-shadow .14s ease, filter .14s ease; }
 .bt-root button:hover { filter: brightness(0.985); }
 .bt-root button:active { filter: brightness(0.96); }
@@ -5915,6 +6003,7 @@ button.bt-discussion-tip:hover .bt-discussion-tip-text { color: var(--bt-text-2)
             if ((type === 'hello' || type === 'execution.updated') && executionListener.current) {
               executionListener.current({ ...frame, groupId });
             }
+            if (type === 'hello') dispatch({ type: 'taskConnection', groupId, offline: false });
             dispatch({ type: 'sse', frame });
           } catch {
             /* ignore malformed frames */
@@ -5935,6 +6024,7 @@ button.bt-discussion-tip:hover .bt-discussion-tip-text { color: var(--bt-text-2)
           'member.updated',
           'group.updated',
           'discussion.updated',
+          'task.updated',
           'conversation.started',
           'settings.updated',
         ];
@@ -5944,6 +6034,7 @@ button.bt-discussion-tip:hover .bt-discussion-tip-text { color: var(--bt-text-2)
           return [type, fn];
         });
         source.onerror = () => {
+          if (!closed) dispatch({ type: 'taskConnection', groupId, offline: true });
           uiReport({ kind: 'sse-error', groupId, readyState: source.readyState });
         };
         return () => {
@@ -10186,7 +10277,7 @@ button.bt-discussion-tip:hover .bt-discussion-tip-text { color: var(--bt-text-2)
       onOpenSession,
       userProfile,
       chatDisplaySettings,
-      onOpenDiscussion,
+      onOpenDiscussion, onOpenTask,
     }) {
       if (message.kind === 'approval') {
         return h(ApprovalRow, { message, bots, onOpenSession });
@@ -10258,8 +10349,8 @@ button.bt-discussion-tip:hover .bt-discussion-tip-text { color: var(--bt-text-2)
       if (task) {
         footer.push(
           h(
-            'span',
-            { key: 'task', style: { ...badgeStyle('#eef2ff', '#4f46e5'), maxWidth: '100%', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' } },
+            'button',
+            { key: 'task', type: 'button', onClick: () => onOpenTask?.(task.taskId), style: { ...S.smallBtn, maxWidth: '100%', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' } },
             uiT('任务 · {title} · {status}', { title: task.title, status: uiT(TASK_STATUS_LABEL[task.status] || task.status) }),
           ),
         );
@@ -11957,7 +12048,7 @@ button.bt-discussion-tip:hover .bt-discussion-tip-text { color: var(--bt-text-2)
     }
 
 
-    function renderMembersPanel({ state, members, bots, dispatch, onAdd, onCollapse, onEdit, onViewSession, onOpenNativeSession, discussion, usage, children }) {
+    function renderMembersPanel({ state, members, bots, dispatch, onAdd, onCollapse, onEdit, onViewSession, onOpenNativeSession, discussion, usage, taskPanel, children }) {
       const runningMembers = members.filter((member) => state.statusByMember[member.membershipId] === 'running');
       return h(
         'div',
@@ -11988,6 +12079,7 @@ button.bt-discussion-tip:hover .bt-discussion-tip-text { color: var(--bt-text-2)
         h(
           'div',
           { style: S.memberList },
+          taskPanel,
           renderTokenUsageCard({
             label: '本群累计 Token',
             usage,
@@ -13374,6 +13466,194 @@ button.bt-discussion-tip:hover .bt-discussion-tip-text { color: var(--bt-text-2)
     }
 
     // ── page ──────────────────────────────────────────────────────────────
+    // A longest increasing subsequence of matching occurrences keeps moved lines visible.
+    function deliveryChanges(previous, current) {
+      const a = previous.split('\n'), b = current.split('\n');
+      const positions = new Map();
+      b.forEach((line, i) => {
+        if (!positions.has(line)) positions.set(line, []);
+        positions.get(line).push(i);
+      });
+      const tails = [], seen = new Map();
+      a.forEach((line, i) => {
+        const occurrence = seen.get(line) || 0;
+        seen.set(line, occurrence + 1);
+        const j = positions.get(line)?.[occurrence];
+        if (j == null) return;
+        let lo = 0, hi = tails.length;
+        while (lo < hi) {
+          const mid = (lo + hi) >>> 1;
+          if (tails[mid].j < j) lo = mid + 1;
+          else hi = mid;
+        }
+        tails[lo] = { i, j, prev: tails[lo - 1] };
+      });
+      const anchors = [{ i: a.length, j: b.length }];
+      for (let node = tails.at(-1); node; node = node.prev) anchors.push(node);
+      const edits = [];
+      let x = 0, y = 0;
+      for (const { i, j } of anchors.reverse()) {
+        while (x < i) edits.push('− ' + a[x++]);
+        while (y < j) edits.push('+ ' + b[y++]);
+        x++; y++;
+      }
+      return edits.join('\n');
+    }
+
+    function TaskPanel(props) {
+      const tasks = props.group.tasks || [];
+      const [id, setId] = React.useState(props.initialId || tasks.at(-1)?.taskId);
+      const task = tasks.find(item => item.taskId === id);
+      return h('section', { className: 'bt-task-panel' },
+        h('label', null, uiT('群任务'), h('select', { value: id || '', onChange: e => setId(e.target.value) },
+          !task ? h('option', { value: id || '' }, uiT('任务详情')) : null,
+          tasks.map(item => h('option', { key: item.taskId, value: item.taskId }, item.title)))),
+        id ? h(TaskDetail, { ...props, key: id, id, record: task }) : null);
+    }
+
+    function TaskAgreement({ task, agreement, button, mutate, offline }) {
+      const [draft, setDraft] = React.useState(null);
+      const original = task.acceptance || task.description;
+      const write = operation => mutate('agreement', { operation, scope: 'task', version: agreement.version,
+        ...(operation === 'confirm' ? { text: draft.trim() } : {}) });
+      return h('div', null,
+        h('small', null, uiT('仅供你核对，不发送给 Bot，也不写入自动记忆。')),
+        original ? h('div', { className: 'bt-task-note' }, uiT(task.acceptance ? '原约定（验收标准）' : '原约定（任务描述）'),
+          withRaw(() => h('blockquote', null, original))) : h('div', null, uiT('暂无原约定')),
+        agreement.text ? h('div', { className: 'bt-task-note' }, uiT('已保存的例外'),
+          withRaw(() => h('blockquote', null, agreement.text)),
+          agreement.outdated ? h('div', { role: 'alert' }, uiT('原约定已变化，请重新核对后保存。')) : null) : null,
+        draft === null && agreement.text ? h('div', null,
+          button('修改例外', () => setDraft(agreement.text)), ' ', button('撤销例外', () => write('revoke'), offline)) :
+          h('div', null, h('label', null, uiT('拟增加的例外'), h('textarea', { rows: 3, maxLength: 2000,
+            value: draft ?? '', onChange: e => setDraft(e.target.value) })),
+          button('确认保存', () => write('confirm'), offline || !draft?.trim() || (!agreement.outdated && draft.trim() === agreement.text)),
+          ' ', button('拒绝修改', () => setDraft(null), draft === null)));
+    }
+
+    function TaskDetail({ group, members, bots, id, record, connection, deleted, locate }) {
+      const [data, setData] = React.useState(null);
+      const [error, setError] = React.useState('');
+      const [busy, setBusy] = React.useState(false);
+      const [target, setTarget] = React.useState('');
+      const [drafts, setDrafts] = React.useState([]);
+      const [excerpt, setExcerpt] = React.useState('');
+      const [text, setText] = React.useState('');
+      const seq = React.useRef(0);
+      const lost = React.useRef(connection?.lost?.[id]);
+      const offline = connection?.groupId === group.groupId && connection.offline;
+      const request = async (name, extra = {}) => discussionActionResult(await api.action('task.' + name,
+        { taskId: id, groupId: group.groupId, expectedConversationId: currentConversationId(group), ...extra }));
+      const refresh = async () => {
+        const n = ++seq.current;
+        try {
+          const next = await request('inspect');
+          if (seq.current !== n) return;
+          if (lost.current && lost.current === next.task.attemptId && ['queued', 'starting'].includes(next.live)) {
+            next.live = 'unknown';
+            next.confirmedAt = data?.confirmedAt || next.task.confirmedAt;
+          } else if (next.live !== 'unknown') lost.current = null;
+          setData(next);
+        } catch (err) {
+          if (seq.current === n) { setData(null); setError(String(err.message)); }
+        }
+      };
+      React.useEffect(() => {
+        if (offline) lost.current = data?.task.attemptId || record?.attemptId;
+        else void refresh();
+        return () => { seq.current++; };
+      }, [record, connection?.epoch, deleted]);
+      const task = data?.task || record;
+      const versions = data?.versions || [];
+      const diff = React.useMemo(() => versions.length === 2 && !versions.includes(null)
+        ? deliveryChanges(...versions) : null, [data]);
+      const button = (label, run, disabled = false) => h('button', { type: 'button',
+        style: { ...S.smallBtn, color: 'var(--bt-text)', background: 'var(--bt-bg-soft)', border: '1px solid var(--bt-border-strong)' },
+        disabled: busy || disabled, onClick: run }, uiT(label));
+      const mutate = async (name, fields) => {
+        setBusy(true); setError('');
+        try {
+          await request(name, fields);
+          if (name === 'annotate') { setDrafts([]); setText(''); setExcerpt(''); }
+        } catch (err) { setError(String(err.message)); }
+        finally { await refresh(); setBusy(false); }
+      };
+      const verify = button('核对执行记录', () => { setError(''); void refresh(); });
+      const notice = error ? h('div', { role: 'alert' }, error) : null;
+      if (!task || !data) return h('div', { className: 'bt-task-detail' },
+        task ? h('div', null, uiT('任务记录'), ' · ', uiT(TASK_STATUS_LABEL[task.status])) : null,
+        h('div', { role: 'status' }, uiT('实时执行'), ' · ', uiT(offline ? '离线，待核实' : '待核实')),
+        h('small', null, uiT('最后确认'), ' ', task?.confirmedAt ? new Date(task.confirmedAt).toLocaleString() : '—'), notice, verify);
+      const name = mid => bots.find(bot => bot.botId === members.find(m => m.membershipId === mid)?.botId)?.name || mid;
+      const liveLabel = { unknown: '待核实', starting: '启动中', running: '执行中', idle: '没有执行', queued: '排队中' };
+      const kindLabel = { question: '提问', delivery: '交付', changes: '退回', review: '复查', accepted: '验收通过' };
+      const handoff = task.handoff;
+      const notes = task.notes || [];
+      const pending = notes.filter(n => !n.resolved);
+      const resolved = notes.filter(n => n.resolved);
+      const date = at => at ? new Date(at).toLocaleString() : '—';
+      const jump = async messageId => {
+        setError('');
+        try { await locate(id, messageId); }
+        catch { setError(uiT('原文已删除或不可用')); }
+      };
+      const noteRow = n => h('div', { key: n.id, className: 'bt-task-note' },
+        h('div', null, n.text),
+        h('details', null, h('summary', null, uiT('查看旧片段')), h('blockquote', null, n.excerpt),
+          button('定位原文', () => jump(n.deliveryId))),
+        button(n.resolved ? '重新打开' : '确认解决', () => mutate('resolve', { noteId: n.id, resolved: !n.resolved })));
+      const handOver = to => mutate('handoff', { assigneeMembershipId: to, attemptId: task.attemptId || null });
+      const delivery = versions.at(-1);
+      const item = { text: text.trim(), excerpt: excerpt.trim(), deliveryId: task.deliverableMessageId };
+      const editable = ['delivered', 'changes_requested'].includes(task.status) && delivery != null;
+      const retry = handoff && handoff.state !== 'confirmed' && (handoff.state !== 'waiting' || data.live === 'unknown');
+      return h('div', { className: 'bt-task-detail' },
+        h('strong', null, task.title),
+        h('div', null, uiT('任务记录'), ' · ', uiT(TASK_STATUS_LABEL[task.status])),
+        h('div', { role: 'status' }, uiT('实时执行'), ' · ', uiT(offline ? '离线，待核实' : liveLabel[data.live])),
+        h('small', null, uiT('最后确认'), ' ', date(data.confirmedAt)), verify, notice,
+        task.lastError ? h('div', { role: 'alert' }, task.lastError) : null,
+        data.agreement ? h('details', null, h('summary', null, uiT('手动维护约定'), ' · ', uiT('仅本次任务')),
+          h(TaskAgreement, { key: data.agreement.version, task, agreement: data.agreement, button, mutate, offline })) : null,
+        editable ? h('div', null,
+          button('验收此版', () => mutate('accept', { deliveryId: task.deliverableMessageId }), offline), ' ',
+          task.status === 'delivered'
+            ? button('退回此版', () => mutate('request_changes', { deliveryId: task.deliverableMessageId }), offline)
+            : button('发起修改', () => mutate('revise', { deliveryId: task.deliverableMessageId }), offline)) : null,
+        handoff ? h('div', { className: 'bt-task-note' },
+          h('strong', null, name(handoff.from), ' → ', name(handoff.to)),
+          h('div', null, uiT('上次进度'), ' · ', date(handoff.progressAt)), h('div', null, handoff.progress),
+          h('div', null, uiT(handoff.stoppedAt ? '原执行已停止' : '原执行待核实')),
+          h('div', null, uiT(({ failed: '尚未接手', waiting: '等待接手确认', stopping: '等待停止确认', confirmed: '已接手' })[handoff.state])),
+          h('div', null, uiT('当前执行者'), ' · ', handoff.state === 'confirmed' ? name(handoff.to) : uiT('尚未确认')),
+          retry && task.status === 'in_progress' ? button('重试交接', () => handOver(handoff.to), offline) : null) : null,
+        task.status === 'in_progress' && (!handoff || handoff.state === 'confirmed') ? h('details', null,
+          h('summary', null, uiT('交接任务')), h('select', { value: target, 'aria-label': uiT('接手者'), onChange: e => setTarget(e.target.value) },
+            h('option', { value: '' }, uiT('接手者')), members.filter(m => m.membershipId !== task.assigneeMembershipId)
+              .map(m => h('option', { key: m.membershipId, value: m.membershipId }, name(m.membershipId)))),
+          button('停止原执行并交接', () => handOver(target), !target || offline)) : null,
+        h('details', { open: true }, h('summary', null, uiT('任务时间线')),
+          h('div', { className: 'bt-task-events' }, data.entries.map((e, i) => h('button', {
+            type: 'button', key: i, onClick: () => jump(e.messageId), title: date(e.at) },
+            h('time', null, formatTime(e.at)), ' ', uiT(kindLabel[e.kind]), e.version ? ' v' + e.version : '')))),
+        diff != null ? h('details', { open: true }, h('summary', null, uiT('最近两版变化')),
+          h('pre', null, diff || uiT('无变化'))) : null,
+        notes.length ? h('div', null, h('strong', null, uiT('未解决'), ' · ', pending.length), pending.map(noteRow),
+          resolved.length ? h('details', null, h('summary', null, uiT('已解决'), ' · ', resolved.length), resolved.map(noteRow)) : null) : null,
+        delivery != null ? h('details', null, h('summary', null, uiT('最近交付'), ' v', data.entries.filter(e => e.kind === 'delivery').length),
+          h('pre', { onMouseUp: e => {
+            const selection = window.getSelection();
+            if (selection && e.currentTarget.contains(selection.anchorNode)) setExcerpt(String(selection).slice(0, 2000));
+          } }, delivery),
+          editable ? h('div', null,
+            h('input', { placeholder: uiT('原文片段（可选）'), value: excerpt, maxLength: 2000, onChange: e => setExcerpt(e.target.value) }),
+            h('textarea', { placeholder: uiT('写批注'), rows: 3, maxLength: 2000, value: text, onChange: e => setText(e.target.value) }),
+            button('添加批注', () => { setDrafts([...drafts, item]); setText(''); setExcerpt(''); }, !item.text || drafts.length >= 30),
+            drafts.map((n, i) => h('div', { key: i }, n.text, ' ', button('移除', () => setDrafts(drafts.filter(other => other !== n))))),
+            button('一起发给执行者', () => mutate('annotate', { deliveryId: task.deliverableMessageId, notes: drafts }),
+              offline || !drafts.length || !!item.text || drafts.some(n => n.deliveryId !== task.deliverableMessageId))) : null) : null);
+    }
+
     function BotTeamPage() {
       // Read browser preferences per mount: initialState is module-level and
       // would otherwise restore values from the first page load.
@@ -14067,6 +14347,43 @@ button.bt-discussion-tip:hover .bt-discussion-tip-text { color: var(--bt-text-2)
       };
 
       const dialog = state.dialog;
+      const openTask = taskId => dispatch({ type: 'dialog', dialog: { kind: 'tasks', groupId: activeGroup.groupId, taskId } });
+      const taskPage = React.useRef(state);
+      taskPage.current = state;
+      const renderTasks = modal => activeGroup && (activeGroup.tasks?.length || modal) ? h(TaskPanel, {
+        key: JSON.stringify([activeGroup.groupId, currentConversationId(activeGroup), activeGroup.workspaceCwd, modal ? dialog.taskId || 'all' : 'side']),
+        group: activeGroup, members, bots: state.bots, initialId: modal && dialog.taskId,
+        connection: state.taskConnection, deleted: state.deletedMessageIdsByGroup[activeGroup.groupId],
+        locate: async (taskId, messageId) => {
+          const groupId = activeGroup.groupId;
+          const payload = { groupId, taskId, messageId, expectedConversationId: currentConversationId(activeGroup) };
+          const isCurrent = () => taskPage.current.activeGroupId === groupId && (!modal || taskPage.current.dialog === dialog)
+            && !isDeletedMessage(taskPage.current, groupId, messageId)
+            && currentConversationId(taskPage.current.groups.find(g => g.groupId === groupId)) === payload.expectedConversationId;
+          const source = discussionActionResult(await api.action('task.source', payload));
+          const earlier = [];
+          let before = messages[0]?.seq ?? Infinity;
+          let hasMore = state.hasMoreByGroup[groupId];
+          while (before > source.seq) {
+            if (!isCurrent()) throw new Error();
+            const page = await api.messages(groupId, Number.isFinite(before) ? before : undefined);
+            if (!page.messages.length || page.messages[0].seq >= before) throw new Error();
+            before = page.messages[0].seq;
+            earlier.push(...page.messages);
+            hasMore = page.hasMore;
+          }
+          if (![...messages, ...earlier].some(m => m.messageId === messageId) || !isCurrent()) throw new Error();
+          if (earlier.length) {
+            await api.action('task.source', payload);
+            if (!isCurrent()) throw new Error();
+            dispatch({ type: 'prependMessages', groupId, messages: earlier, hasMore });
+          }
+          if (modal) closeDialog();
+          requestAnimationFrame(() => requestAnimationFrame(() => {
+            if (taskPage.current.activeGroupId === groupId && !isDeletedMessage(taskPage.current, groupId, messageId)) jumpToMessage(messageId);
+          }));
+        },
+      }) : null;
 
       const chat = h(
         'div',
@@ -14181,6 +14498,8 @@ button.bt-discussion-tip:hover .bt-discussion-tip-text { color: var(--bt-text-2)
                             { type: 'button', className: 'bt-header-btn', style: S.headerBtn, onClick: openDiscussion, title: hasCurrentDiscussion ? currentDiscussionLabel : '发起讨论或辩论' },
                             hasCurrentDiscussion ? currentDiscussionLabel : '讨论/辩论',
                           ),
+                      activeGroup.tasks?.length ? h('button', { type: 'button', style: S.smallBtn,
+                        onClick: () => openTask() }, uiT('群任务')) : null,
                       h(
                         'button',
                         {
@@ -14378,7 +14697,7 @@ button.bt-discussion-tip:hover .bt-discussion-tip-text { color: var(--bt-text-2)
                               onRevise: activeIsDirect ? undefined : doRevise,
                               onRetry: doRetry,
                               onJumpToMessage: jumpToMessage,
-                              onOpenDiscussion: openDiscussionDetail,
+                              onOpenDiscussion: openDiscussionDetail, onOpenTask: openTask,
                               onOpenSession: (sessionId, nativeSession) =>
                                 openBotHistory(sessionId, (message) => dispatch({ type: 'error', message }), activeGroup.groupId, typeof nativeSession === 'boolean' ? { id: sessionId, native: nativeSession, ...(nativeSession ? {} : { origin: 'subagent' }) } : undefined),
                             }),
@@ -14473,6 +14792,7 @@ button.bt-discussion-tip:hover .bt-discussion-tip-text { color: var(--bt-text-2)
                   onOpenNativeSession: openMemberHistory,
                 })
               : h(MembersPanel, {
+                  taskPanel: renderTasks(false),
                   state,
                   dispatch,
                   group: activeGroup,
@@ -14596,6 +14916,8 @@ button.bt-discussion-tip:hover .bt-discussion-tip-text { color: var(--bt-text-2)
               onSaved: result => { if (result?.discussion || result?.discussionId) updateDiscussion(result.discussion || result); afterChange(); },
             })
           : null,
+        dialog?.kind === 'tasks' && activeGroup?.groupId === dialog.groupId
+          ? h(Modal, { title: uiT('群任务'), width: 620, onClose: closeDialog }, renderTasks(true)) : null,
         dialog && dialog.kind === 'discussion-detail' && activeGroup
           ? h(Modal, { title: dialog.mode === 'debate' ? '辩论详情' : '讨论详情', width: 760, onClose: closeDialog },
               hasCurrentDiscussion && currentDiscussion.discussionId === dialog.discussionId
@@ -14782,6 +15104,13 @@ button.bt-discussion-tip:hover .bt-discussion-tip-text { color: var(--bt-text-2)
       inject: ['slots', 'locale', 'layout', 'uiWorkspace', 'remote', 'remote.account'],
       apply(ctx) {
         appCtx = ctx;
+        if (ctx.provide) ctx.effect(() => ctx.provide('botTeamTaskSearch', Object.freeze({
+          open: ({ groupId, taskId } = {}) => {
+            if (!groupId || !taskId) return false;
+            teamLink.open({ kind: 'task', groupId, taskId });
+            return true;
+          },
+        })), 'bot-team: task navigation');
         ctx.effect(() => ctx.locale.register(LOCALE_NS, { zh: UI_ZH, en: UI_EN }), 'bot-team: dictionaries');
         localeRuntime = {
           t: ctx.locale.bind(LOCALE_NS),

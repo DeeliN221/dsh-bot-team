@@ -515,6 +515,7 @@ export async function openRepository(ctx, logger, openDomain = spec => ctx.stora
     async deleteTask(taskId) {
       const task = tasks.get(taskId);
       if (!task) return;
+      if (meta.has('task-agreement:' + taskId)) await repo.deleteMeta('task-agreement:' + taskId);
       await enqueue(task.groupId, () => domain.table('tasks').delete(taskId));
       tasks.delete(taskId);
     },

@@ -777,6 +777,7 @@ export class Engine {
       job.state = 'error';
       job.error = String(error?.message || error);
       job.done = job.stepId ? this.discussionRunner.finished(job).catch(failure => this.discussionRunner.failed(job.discussionId, failure)) : Promise.resolve();
+      if (job.meta?.taskId) void this.taskHook(job, null, 'error');
       job.done.then(() => job.resolveDone?.());
       if (!job.stepId && job.discussionId) this.advanceDiscussion(job.discussionId, false);
       this.checkIdle(job.groupId);
@@ -1010,6 +1011,7 @@ export class Engine {
     if (job.turn === turn) return;
     job.turn = turn;
     job.observedTurn = turn;
+    if (job.meta?.taskId && job.meta.attemptId) void this.taskHook(job, null, 'claimed');
     const startSeq = job.turnStarts.get(turn) ?? null;
     job.turnStarts.clear();
     void this.persistExecution(job, { turn, startSeq }, startSeq)
@@ -1955,7 +1957,7 @@ export class Engine {
     const conversationId = this.admitConversation(task.groupId, expectedConversationId);
     this.assertCurrentTarget(task.groupId, task);
     const triggerSeq = this.repo.lastMessageOf(task.groupId)?.seq ?? 0;
-    this.enqueueJob({
+    return this.enqueueJob({
       groupId: task.groupId,
       conversationId,
       membershipId: task.assigneeMembershipId,
@@ -1963,7 +1965,7 @@ export class Engine {
       triggerSeq,
       triggerMessageId: null,
       messageKind: 'task',
-      meta: { taskId: task.taskId, taskPhase: phase || 'dispatch' },
+      meta: { taskId: task.taskId, taskPhase: phase || 'dispatch', ...(task.attemptId ? { attemptId: task.attemptId } : {}) },
     });
   }
 

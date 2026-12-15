@@ -6,6 +6,7 @@
  * Client page. All plugin configuration is normalized in ./util.js.
  */
 import path from 'node:path';
+import { createHash } from 'node:crypto';
 import { appendFile, mkdir, stat } from 'node:fs/promises';
 import { createReadStream } from 'node:fs';
 import { Readable } from 'node:stream';
@@ -1118,7 +1119,8 @@ export class BotTeamService {
     const groupIds = this.actionGroupIds(action, input);
     const executing = ['message.post', 'message.retry', 'message.stop', 'review.request', 'review.revise',
       'discussion.start', 'discussion.stop', 'discussion.control', 'interaction.respond', 'task.create', 'task.dispatch',
-      'task.dispatch_ready', 'task.review', 'task.accept', 'task.request_changes', 'task.revise', 'task.update', 'task.cancel'].includes(action);
+      'task.dispatch_ready', 'task.review', 'task.accept', 'task.request_changes', 'task.revise', 'task.update', 'task.cancel',
+      'task.inspect', 'task.agreement', 'task.source', 'task.annotate', 'task.resolve', 'task.handoff'].includes(action);
     if (executing) {
       for (const groupId of groupIds) this.assertExpectedConversation(groupId, input.expectedConversationId, external);
       if (input.expectedConversationId === undefined && groupIds.length === 1) input.expectedConversationId = currentConversationId(this.repo, groupIds[0]);
@@ -1129,7 +1131,9 @@ export class BotTeamService {
       || ['interaction.list', 'ui.report'].includes(action)) return this.dispatchAction(action, input);
     const perform = (index) => index < groupIds.length
       ? this.withWorkspaceOperation(groupIds[index], () => perform(index + 1))
-      : this.dispatchAction(action, input);
+      : action.startsWith('task.') && action !== 'task.create' && groupIds.length === 1
+        ? this.serializeTasks(groupIds[0], () => this.dispatchAction(action, input))
+        : this.dispatchAction(action, input);
     return perform(0);
   }
 
@@ -1195,6 +1199,13 @@ export class BotTeamService {
         return this.controlDiscussion(input);
       case 'discussion.get':
         return this.getDiscussion(input);
+      case 'task.agreement':
+      case 'task.inspect':
+      case 'task.source':
+      case 'task.annotate':
+      case 'task.resolve':
+      case 'task.handoff':
+        return this.taskPanelAction(action, input);
       case 'task.create':
         return this.createTask(input);
       case 'task.dispatch':
@@ -1275,6 +1286,16 @@ export class BotTeamService {
     return { ready: pending.length === 0, blockers: pending };
   }
 
+  /** Current instance and active conversations only. Return detached search fields. */
+  taskSearchRows() {
+    if (!this.isReady) return [];
+    return this.repo.allGroups().flatMap(group => this.repo.tasksOf(group.groupId)
+      .filter(task => this.isCurrentRecord(task)).map(task => ({ id: task.taskId, groupId: group.groupId,
+        groupTitle: group.title, cwd: group.workspaceCwd, title: task.title, status: task.status,
+        branch: task.description?.match(/^[ \t]*(?:分支|branch)[ \t]*[:：][ \t]*(\S+)/im)?.[1],
+        updatedAt: task.updatedAt || task.createdAt })));
+  }
+
   taskView(task) {
     if (!task) return null;
     const { ready, blockers } = this.isTaskReady(task);
@@ -1336,7 +1357,7 @@ export class BotTeamService {
 
   emitTask(task) {
     if (!task) return;
-    this.bus.emit(task.groupId, { type: 'task.updated', task: this.taskView(task) });
+    this.bus.emit(task.groupId, { type: 'task.updated', task: this.taskView(this.repo.getTask(task.taskId) || task) });
   }
 
   /** After a task is accepted, notify and mark dependents that became dispatchable. */
@@ -1454,6 +1475,168 @@ export class BotTeamService {
     return { dispatched, skipped, queue: this.engine.queueSnapshot(groupId), pendingReady: candidates.length };
   }
 
+  // Hooks and UI commands share the same group queue, including across awaits.
+  async serializeTasks(groupId, run) {
+    this.taskWrites ??= new Map();
+    const next = (this.taskWrites.get(groupId) || Promise.resolve()).then(run);
+    const settled = next.catch(() => undefined);
+    this.taskWrites.set(groupId, settled);
+    try { return await next; }
+    finally { if (this.taskWrites.get(groupId) === settled) this.taskWrites.delete(groupId); }
+  }
+
+  deliveryHistory(task) {
+    if (task.deliveries) return task.deliveries;
+    if (!task.deliverableMessageId) return [];
+    const messages = this.repo.messagesOf(task.groupId).filter(m => this.isCurrentRecord(m) &&
+      m.meta?.taskId === task.taskId && m.kind === 'task' && m.status === 'done');
+    const last = messages.findIndex(m => m.messageId === task.deliverableMessageId);
+    return last < 0 ? [{ messageId: task.deliverableMessageId, at: task.lastDeliveredAt }]
+      : messages.slice(0, last + 1).map(m => ({ messageId: m.messageId, at: m.createdAt }));
+  }
+
+  recordDecision(task, kind, replyId) {
+    task.decisions = [...(task.decisions || []), { kind, at: now(), messageId: task.deliverableMessageId, replyId }];
+  }
+
+  taskSource(task, id) {
+    const m = this.repo.getMessage(id);
+    if (!m || m.groupId !== task.groupId || !this.isCurrentRecord(m)) throw new ServiceError('not-found', '原文已删除或不可用');
+    return m;
+  }
+
+  // Member sessions span tasks. Keep manual exceptions outside task records, bus events and prompts.
+  taskAgreement(task) {
+    const digest = values => createHash('sha256').update(JSON.stringify(values)).digest('hex');
+    const scope = digest([task.groupId, conversationIdOf(this.repo, task), task.taskId, this.repo.getGroup(task.groupId).workspaceCwd]);
+    const base = digest([scope, task.title, task.acceptance, task.description]);
+    const saved = this.repo.getMeta('task-agreement:' + task.taskId);
+    const text = saved?.scope === scope ? saved.text : '';
+    return { scope, base, text, outdated: !!text && saved.base !== base, version: digest([base, saved?.revision]) };
+  }
+
+  async taskPanelAction(action, input) {
+    const task = structuredClone(this.repo.getTask(input.taskId));
+    if (!task || task.groupId !== input.groupId) throw new ServiceError('not-found', '任务不存在');
+    this.assertCurrentRecord(task);
+    this.assertExpectedConversation(task.groupId, input.expectedConversationId);
+    if (action === 'task.source') return this.taskSource(task, input.messageId);
+    if (action === 'task.agreement') {
+      const { scope, base, version, text } = this.taskAgreement(task);
+      if (input.version !== version) throw new ServiceError('invalid-input', '约定已变化，请重新核对');
+      const revoke = input.operation === 'revoke';
+      const proposed = typeof input.text === 'string' ? input.text.trim() : '';
+      if (input.scope !== 'task' || (revoke ? !text : input.operation !== 'confirm' || !proposed || proposed.length > 2000)) {
+        throw new ServiceError('invalid-input', '请确认仅本次任务的例外或撤销已保存的例外');
+      }
+      // Retain an empty revision after revocation so a stale first-save cannot replay.
+      await this.repo.putMeta('task-agreement:' + task.taskId, {
+        scope, base, revision: newId('agreement'), text: revoke ? '' : proposed,
+      });
+      return { saved: !revoke };
+    }
+    if (action === 'task.inspect') {
+      const deliveries = this.deliveryHistory(task);
+      const entries = deliveries.map((item, i) => ({ ...item, kind: 'delivery', version: i + 1 }));
+      for (const item of task.decisions || []) entries.push({ ...item, version: deliveries.findIndex(d => d.messageId === item.messageId) + 1 });
+      for (const m of this.repo.messagesOf(task.groupId)) {
+        if (!this.isCurrentRecord(m)) continue;
+        if (m.author?.type === 'human' && !m.meta?.reviewOf) entries.push({ kind: 'question', at: m.createdAt, messageId: m.messageId });
+        if (m.meta?.taskId !== task.taskId || !m.meta.reviewOf || m.author?.type !== 'bot' || m.status !== 'done') continue;
+        const version = deliveries.findIndex(d => d.messageId === m.meta.reviewOf) + 1;
+        if (!version || (task.decisions || []).some(d => d.replyId === m.messageId)) continue;
+        entries.push({ kind: m.meta.verdict === 'changes' ? 'changes' : 'review', at: m.createdAt, version,
+          messageId: m.meta.verdict === 'changes' ? m.meta.reviewOf : m.messageId });
+      }
+      const queue = this.engine.queueSnapshot(task.groupId);
+      const job = [...this.engine.running.values()].find(j => j.meta?.taskId === task.taskId && !j.finished);
+      const live = job ? (job.turn == null ? 'starting' : 'running') : queue.queuedTaskIds.includes(task.taskId) ? 'queued'
+        : task.status === 'in_progress' ? 'unknown' : 'idle';
+      const versions = deliveries.slice(-2).map(d => {
+        const m = this.repo.getMessage(d.messageId);
+        return m && m.groupId === task.groupId && this.isCurrentRecord(m) ? m.text : null;
+      });
+      const { version, text, outdated } = this.taskAgreement(task);
+      return { task, agreement: { version, text, outdated }, entries: entries.sort((a,b) => a.at - b.at), versions, live,
+        confirmedAt: live === 'unknown' ? task.confirmedAt : now() };
+    }
+    if (action === 'task.handoff') {
+      if (task.status !== 'in_progress' || (task.attemptId || null) !== input.attemptId) throw new ServiceError('invalid-input', '执行记录已变化，请重新核对');
+      return this.handoffTask(task, input.assigneeMembershipId);
+    }
+    if (action === 'task.resolve') {
+      const note = task.notes?.find(n => n.id === input.noteId);
+      if (!note || typeof input.resolved !== 'boolean') throw new ServiceError('invalid-input', '批注无效');
+      note.resolved = input.resolved;
+      note.updatedAt = now();
+      await this.repo.putTask(task);
+      this.emitTask(task);
+      return task;
+    }
+    if (!['delivered', 'changes_requested'].includes(task.status) || !task.deliverableMessageId ||
+        input.deliveryId !== task.deliverableMessageId || !Array.isArray(input.notes) || !input.notes.length || input.notes.length > 30) {
+      throw new ServiceError('invalid-input', '请核对交付版本和批注');
+    }
+    const source = this.taskSource(task, input.deliveryId);
+    const notes = input.notes.map(item => {
+      const text = requireText(item?.text, '批注', 2000);
+      const excerpt = optionalText(item.excerpt, 2000) || source.text.slice(0, 240);
+      if (!source.text.includes(excerpt)) throw new ServiceError('invalid-input', '片段与原文不匹配');
+      return { id: newId('note'), deliveryId: source.messageId, excerpt, text, resolved: false, at: now() };
+    });
+    this.requireTaskQuota(task.groupId);
+    if (!this.isTaskReady(task).ready || this.engine.queueSnapshot(task.groupId).runningTaskIds.includes(task.taskId) ||
+        this.engine.queueSnapshot(task.groupId).queuedTaskIds.includes(task.taskId)) throw new ServiceError('invalid-input', '任务尚未就绪');
+    task.notes = [...(task.notes || []), ...notes];
+    if (task.status === 'delivered') this.recordDecision(task, 'changes');
+    return this.startDelivery(task, 'revision');
+  }
+
+  async startDelivery(record, phase) {
+    const task = { ...record, status: 'in_progress', attemptId: newId('attempt'), confirmedAt: now() };
+    delete task.lastError;
+    await this.repo.putTask(task);
+    try {
+      const job = this.engine.enqueueTaskTurn({ taskId: task.taskId, phase });
+      if (job?.finished && job.state === 'error') throw new Error(job.error);
+    } catch (error) {
+      task.lastError = String(error.message || error);
+      if (task.handoff?.state === 'waiting') task.handoff.state = 'failed';
+      else task.status = phase === 'revision' ? 'changes_requested' : 'pending';
+      await this.repo.putTask(task);
+      this.emitTask(task);
+      throw error;
+    }
+    this.emitTask(task);
+    return task;
+  }
+
+  async handoffTask(record, target) {
+    const task = structuredClone(record);
+    const member = this.repo.getMember(target);
+    const retry = task.handoff && task.handoff.state !== 'confirmed' && task.handoff.to === target;
+    if (!member || member.groupId !== task.groupId || (!retry && target === task.assigneeMembershipId)) throw new ServiceError('invalid-input', '请选择另一名群成员');
+    const queue = this.engine.queueSnapshot(task.groupId);
+    if (retry && (queue.runningTaskIds.includes(task.taskId) || queue.queuedTaskIds.includes(task.taskId))) return task;
+    this.requireTaskQuota(task.groupId);
+    if (!this.isTaskReady(task).ready) throw new ServiceError('invalid-input', '任务尚未就绪');
+    if (!retry) {
+      const last = this.repo.messagesOf(task.groupId).filter(m => m.meta?.taskId === task.taskId && this.isCurrentRecord(m) && m.text).at(-1);
+      task.handoff = { from: task.assigneeMembershipId, to: target, state: 'stopping', at: now(),
+        progress: last?.text.slice(-4000) || task.description, progressAt: last?.updatedAt || last?.createdAt || task.updatedAt };
+      task.attemptId = newId('stop');
+      await this.repo.putTask(task);
+      this.emitTask(task);
+      this.engine.cancelTaskRun(task.taskId);
+    }
+    await this.assertDiscussionNativeIdle({ groupId: task.groupId, memberIds: [task.handoff.from, task.assigneeMembershipId] });
+    if ([...this.engine.pendingWork].some(j => j.meta?.taskId === task.taskId)) throw new ServiceError('native-busy', '原执行尚未停止');
+    task.handoff.stoppedAt ??= now();
+    task.handoff.state = 'waiting';
+    task.assigneeMembershipId = target;
+    return this.startDelivery(task, task.deliverableMessageId ? 'revision' : 'dispatch');
+  }
+
   async dispatchTask(input) {
     const task = this.repo.getTask(String(input.taskId || ''));
     if (!task) throw new ServiceError('not-found', '任务不存在');
@@ -1469,11 +1652,7 @@ export class BotTeamService {
     }
     this.requireTaskQuota(task.groupId);
     return this.withWorkspaceOperation(task.groupId, async () => {
-      task.status = 'in_progress';
-      await this.repo.putTask(task);
-      this.emitTask(task);
-      this.engine.enqueueTaskTurn({ taskId: task.taskId, phase: 'dispatch' });
-      return task;
+      return this.startDelivery(task, 'dispatch');
     });
   }
 
@@ -1510,6 +1689,7 @@ export class BotTeamService {
   async acceptTask(input) {
     const task = this.repo.getTask(String(input.taskId || ''));
     if (!task) throw new ServiceError('not-found', '任务不存在');
+    if (input.deliveryId !== undefined && input.deliveryId !== task.deliverableMessageId) throw new ServiceError('invalid-input', '交付版本已变化，请重新核对');
     this.assertCurrentRecord(task);
     this.assertExpectedConversation(task.groupId, input.expectedConversationId);
     if (task.status !== 'delivered' && task.status !== 'changes_requested') {
@@ -1518,6 +1698,7 @@ export class BotTeamService {
     return this.withWorkspaceOperation(task.groupId, async () => {
       task.status = 'accepted';
       task.acceptedAt = now();
+      this.recordDecision(task, 'accepted');
       await this.repo.putTask(task);
       this.emitTask(task);
       await this.unblockDependents(task);
@@ -1532,6 +1713,12 @@ export class BotTeamService {
     this.assertExpectedConversation(task.groupId, input.expectedConversationId);
     if (task.status === 'accepted' || task.status === 'cancelled') {
       throw new ServiceError('invalid-input', '已验收/已取消的任务不能编辑');
+    }
+    if (input.assigneeMembershipId !== undefined && task.status === 'in_progress' && input.assigneeMembershipId !== task.assigneeMembershipId) {
+      if (['title', 'description', 'acceptance', 'priority', 'dependsOn', 'reviewerMembershipId'].some(key => input[key] !== undefined)) {
+        throw new ServiceError('invalid-input', '请单独交接任务');
+      }
+      return this.handoffTask(task, input.assigneeMembershipId);
     }
     if (input.title !== undefined) task.title = requireText(input.title, '任务标题', 200);
     if (input.description !== undefined) task.description = optionalText(input.description, 4000);
@@ -1564,11 +1751,13 @@ export class BotTeamService {
   async requestTaskChanges(input) {
     const task = this.repo.getTask(String(input.taskId || ''));
     if (!task) throw new ServiceError('not-found', '任务不存在');
+    if (input.deliveryId !== undefined && input.deliveryId !== task.deliverableMessageId) throw new ServiceError('invalid-input', '交付版本已变化，请重新核对');
     this.assertCurrentRecord(task);
     this.assertExpectedConversation(task.groupId, input.expectedConversationId);
     if (task.status !== 'delivered') throw new ServiceError('invalid-input', '只有已交付的任务可以要求修改（当前：' + task.status + '）');
     task.status = 'changes_requested';
     task.changesRequestedAt = now();
+    this.recordDecision(task, 'changes');
     await this.repo.putTask(task);
     this.emitTask(task);
     return task;
@@ -1577,6 +1766,7 @@ export class BotTeamService {
   async reviseTask(input) {
     const task = this.repo.getTask(String(input.taskId || ''));
     if (!task) throw new ServiceError('not-found', '任务不存在');
+    if (input.deliveryId !== undefined && input.deliveryId !== task.deliverableMessageId) throw new ServiceError('invalid-input', '交付版本已变化，请重新核对');
     this.assertCurrentRecord(task);
     this.assertExpectedConversation(task.groupId, input.expectedConversationId);
     if (task.status !== 'changes_requested') throw new ServiceError('invalid-input', '只有被要求修改的任务可以重新交付（当前：' + task.status + '）');
@@ -1589,11 +1779,7 @@ export class BotTeamService {
     }
     this.requireTaskQuota(task.groupId);
     return this.withWorkspaceOperation(task.groupId, async () => {
-      task.status = 'in_progress';
-      await this.repo.putTask(task);
-      this.emitTask(task);
-      this.engine.enqueueTaskTurn({ taskId: task.taskId, phase: 'revision' });
-      return task;
+      return this.startDelivery(task, 'revision');
     });
   }
 
@@ -1642,33 +1828,49 @@ export class BotTeamService {
     try {
       const taskId = job && job.meta ? job.meta.taskId : undefined;
       if (!taskId) return;
-      const task = this.repo.getTask(taskId);
-      if (!task || !this.isCurrentRecord(task) || (job.conversationId && job.conversationId !== currentConversationId(this.repo, task.groupId))) return;
-      if (job.kind === 'task' || job.kind === 'task_revision') {
-        if (status === 'done' && message) {
-          task.status = 'delivered';
-          task.deliverableMessageId = message.messageId;
-          task.revision = (task.revision || 0) + 1;
-          task.lastDeliveredAt = now();
-        } else if (task.status !== 'cancelled') {
-          task.status = 'in_progress';
-          task.lastError = (message && message.error) || status;
-        }
-      } else if (job.kind === 'review') {
-        task.reviewReplyMessageId = message ? message.messageId : task.reviewReplyMessageId;
-        const verdict = message && message.meta ? message.meta.verdict : undefined;
-        if (status === 'done' && verdict === 'pass') task.status = 'accepted';
-        else if (status === 'done' && verdict === 'changes') task.status = 'changes_requested';
-        task.revision = (task.revision || 0) + 1;
-      }
-      await this.repo.putTask(task);
-      if (!this.isCurrentRecord(task)) return;
-      this.emitTask(task);
-      if (task.status === 'accepted') await this.unblockDependents(task);
+      const groupId = this.repo.getTask(taskId)?.groupId;
+      if (!groupId) return;
+      await this.serializeTasks(groupId, () => this.finishTaskAttempt(taskId, job, message, status));
     } catch (hookError) {
-      // A bookkeeping failure must never crash the host process.
       this.logger?.warn?.('bot-team: task bookkeeping failed: ' + String(hookError));
     }
+  }
+
+  async finishTaskAttempt(taskId, job, message, status) {
+    const task = structuredClone(this.repo.getTask(taskId));
+    if (!task || task.status === 'cancelled' || !this.isCurrentRecord(task) || (job.conversationId && job.conversationId !== currentConversationId(this.repo, task.groupId))) return;
+    if (job.kind === 'task' || job.kind === 'task_revision') {
+      if (task.status !== 'in_progress' || job.meta.attemptId !== task.attemptId ||
+          (job.membershipId && task.assigneeMembershipId !== job.membershipId)) return;
+      task.confirmedAt = now();
+      if (status === 'claimed') {
+        if (task.handoff?.state === 'waiting') task.handoff.state = 'confirmed';
+      } else if (status === 'done' && message) {
+        if (task.handoff) task.handoff.state = 'confirmed';
+        task.status = 'delivered';
+        task.deliveries = [...this.deliveryHistory(task), { messageId: message.messageId, at: now() }];
+        task.deliverableMessageId = message.messageId;
+        task.revision = (task.revision || 0) + 1;
+        task.lastDeliveredAt = now();
+      } else if (task.status !== 'cancelled') {
+        if (task.handoff?.state !== 'waiting') task.status = job.kind === 'task_revision' ? 'changes_requested' : 'pending';
+        task.lastError = message?.error || job.error || status;
+        if (task.handoff?.state === 'waiting') task.handoff.state = 'failed';
+      }
+    } else if (job.kind === 'review') {
+      if (task.status !== 'delivered' || (job.meta.reviewOf && job.meta.reviewOf !== task.deliverableMessageId) ||
+          (job.triggerMessageId && job.triggerMessageId !== task.reviewMessageId)) return;
+      task.reviewReplyMessageId = message ? message.messageId : task.reviewReplyMessageId;
+      const verdict = message && message.meta ? message.meta.verdict : undefined;
+      if (status === 'done' && verdict === 'pass') task.status = 'accepted';
+      else if (status === 'done' && verdict === 'changes') task.status = 'changes_requested';
+      if (status === 'done') this.recordDecision(task, verdict === 'pass' ? 'accepted' : verdict === 'changes' ? 'changes' : 'review', message?.messageId);
+      task.revision = (task.revision || 0) + 1;
+    }
+    await this.repo.putTask(task);
+    if (!this.isCurrentRecord(task)) return;
+    this.emitTask(task);
+    if (task.status === 'accepted') await this.unblockDependents(task);
   }
 
   async requestReview(input) {
@@ -1826,7 +2028,7 @@ export class BotTeamService {
     };
     const blockers = (await collectNativeConversationBlockers({ ctx: this.ctx, repo: scopedRepo, pool: scopedPool,
       groupId: discussion.groupId, interactions: scopedInteractions })).filter(blocker => !blocker.membershipId || membershipIds.has(blocker.membershipId));
-    if (blockers.length) throw new ServiceError('native-busy', '讨论成员的原生活动尚未结束，暂不能重新派发', { blockers });
+    if (blockers.length) throw new ServiceError('native-busy', '成员的原生活动尚未结束，暂不能重新派发', { blockers });
   }
 
   /**
