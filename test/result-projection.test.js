@@ -209,6 +209,7 @@ test('final mode still publishes an unsigned text-only step through the native f
 
 test('final mode parses the review verdict from the final answer only', async t => {
   const f = fixture(t, { resultMode: 'final' });
+  f.repo.getMeta = key => key === 'group-settings:group' ? { replyAllWithoutMention: false } : undefined;
   const human = (await f.post({ mentions: [] })).message;
   const { job } = await f.review(human.messageId);
   f.begin(job);

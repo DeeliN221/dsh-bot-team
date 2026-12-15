@@ -134,6 +134,7 @@ test('workspace or preset rotation rebuilds only the current conversation and re
   const gate = deferred(); const f = fixture(t, { forceRotation: true, ensureGate: gate });
   const member = f.repo.getMember('member'); member.sessionConversationId = 'conv-2';
   f.bindings.set(member.sessionId, { ...f.bindings.get(member.sessionId), conversationId: 'conv-2' });
+  f.repo.getMeta = key => key === 'group-settings:group' ? { replyAllWithoutMention: false } : undefined;
   const prior = f.post({ mentions: [], text: 'CURRENT_EARLIER' }).message;
   member.lastSeenSeq = prior.seq;
   f.post(); f.post({ mentions: [], text: 'FUTURE_REQUEST' }); gate.resolve(); await f.flush();

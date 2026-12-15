@@ -253,6 +253,7 @@ test('daily token budget still stops new replies at the boundary and resets at l
   await assert.rejects(() => f.engine.startDiscussion({ groupId: 'group', topic: 'over budget', membershipIds: ['a'], rounds: 2 }), denied);
   assert.equal(f.submissions.length, 1, 'denied operations never submit another model request');
   assert.equal(f.engine.isRunning('group'), false);
+  await f.repo.putMeta('group-settings:group', { replyAllWithoutMention: false });
   assert.doesNotThrow(() => f.engine.postHumanMessage({ groupId: 'group', text: 'human only', mentions: [] }));
 
   at = new Date(2026, 9, 28, 0).getTime();
@@ -711,6 +712,7 @@ test('a stopped job stays pending for workspace switching until asynchronous pre
 
 test('workspace session rotation seeds the new turn from earlier durable group messages', async (t) => {
   const f = await fixture(t);
+  await f.repo.putMeta('group-settings:group', { replyAllWithoutMention: false });
   const old = f.engine.postHumanMessage({ groupId: 'group', text: 'Earlier project requirement', mentions: [] }).message;
   await f.repo.putMember({ ...f.repo.getMember('a'), lastSeenSeq: old.seq });
   const priorMember = f.repo.getMember('a');

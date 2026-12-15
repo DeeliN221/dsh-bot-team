@@ -334,6 +334,7 @@ test('accepted input persistence drains before conversation commit and contribut
   f.storage.beforePut = async (name, value) => {
     if (name === 'messages' && value.groupId === f.group.groupId) { entered.resolve(); await release.promise; }
   };
+  await f.repo.putMeta('group-settings:' + f.group.groupId, { replyAllWithoutMention: false });
   const sending = f.service.dispatch('message.post', { groupId: f.group.groupId, text: 'Persisting input', mentions: [], expectedConversationId: request.expectedConversationId });
   await entered.promise;
   await sending;

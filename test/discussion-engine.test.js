@@ -151,7 +151,9 @@ test('pause waits for the logical job, wakes waiters, and deduplicates stale req
 });
 
 test('frozen prompts ignore later supplements; a retry gets the new supplement and a new attempt', async t => {
-  const f = fixture(t); f.engine.postHumanMessage({ groupId: 'group', text: 'Unread ordinary context', mentions: [] });
+  const f = fixture(t);
+  f.repo.getMeta = key => key === 'group-settings:group' ? { replyAllWithoutMention: false } : undefined;
+  f.engine.postHumanMessage({ groupId: 'group', text: 'Unread ordinary context', mentions: [] });
   const record = await f.start(); const first = f.current(); const frozen = first.promptText;
   await f.control(record, 'add_context', { text: 'NEW_EVIDENCE' });
   assert.equal(first.promptText, frozen); assert.doesNotMatch(f.submissions[0].input.content[0].text, /NEW_EVIDENCE/);
