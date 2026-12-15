@@ -104,7 +104,7 @@ function stepPhases(message) {
 }
 
 export class Engine {
-  constructor({ ctx, repo, pool, personas, bus, config, logger, quotaGuard, taskHook, workspaceGuard, assertAdmission, discussionGuard }) {
+  constructor({ ctx, repo, pool, personas, bus, config, logger, quotaGuard, taskHook, taskAgreement, workspaceGuard, assertAdmission, discussionGuard }) {
     this.ctx = ctx;
     this.repo = repo;
     this.pool = pool;
@@ -113,6 +113,7 @@ export class Engine {
     this.config = config;
     this.logger = logger;
     this.quotaGuard = quotaGuard || (() => ({ ok: true }));
+    this.taskAgreement = taskAgreement;
     this.taskHook = taskHook || (() => {});
     this.workspaceGuard = workspaceGuard || (() => {});
     this.assertAdmission = assertAdmission || this.workspaceGuard;
@@ -869,6 +870,14 @@ export class Engine {
     void this.runJob(job, member, bot, context);
   }
 
+  activeAgreement(job) {
+    if (!this.taskAgreement || !job.meta?.taskId || !['task', 'task_revision', 'review'].includes(job.kind)) return;
+    const task = this.repo.getTask(job.meta.taskId);
+    if (!task || task.groupId !== job.groupId || !this.isCurrentRecord(task, job.groupId)) return;
+    const agreement = this.taskAgreement(task);
+    if (agreement.text && !agreement.outdated) return agreement;
+  }
+
   async runJob(job, member, bot, context) {
     this.pendingWork.add(job);
     try {
@@ -878,7 +887,8 @@ export class Engine {
       if (job.finished) return;
       const previousSessionId = member.sessionId;
       const previousConversationId = member.sessionConversationId;
-      const agent = await this.pool.ensure(member.membershipId);
+      const agreement = this.activeAgreement(job);
+      const agent = await this.pool.ensure(member.membershipId, agreement?.version ?? null);
       if (job.finished) return;
       if (this.disposed || job.state === 'stopped') {
         this.finishJob(job, 'stopped', '已停止');
@@ -935,7 +945,9 @@ export class Engine {
       const input = {
         role: 'user',
         id: inputMessageId,
-        content: [{ type: 'text', text: prompt }],
+        content: [{ type: 'text', text: prompt }, ...(agreement ? [{ type: 'text',
+          text: '\n\n用户已确认的例外仅适用于本任务。与原任务要求冲突时以此例外为准，其他要求和工具权限保持不变。请勿复述或保存为长期约定。\n' + agreement.text,
+        }] : [])],
         source: job.humanInput === true
           ? { kind: 'user' }
           : { kind: 'bot-team', groupId: job.groupId, ...(job.conversationId ? { conversationId: job.conversationId } : {}), jobId: job.jobId },
@@ -943,6 +955,9 @@ export class Engine {
       const assertActive = () => {
         if (job.finished) throw Object.assign(new Error('本次执行已结束'), { code: 'stopped' });
         this.assertJobCurrent(job); this.assertJobTargets(job);
+        if (this.activeAgreement(job)?.version !== agreement?.version) {
+          throw Object.assign(new Error('任务例外已变化，请重新派发'), { code: 'stale-agreement' });
+        }
         if (job.stepId) this.discussionRunner.assertDispatch(job);
       };
       if (this.pool.submit) await this.pool.submit(agent, input, assertActive);

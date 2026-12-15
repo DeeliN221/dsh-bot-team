@@ -215,6 +215,7 @@ export class BotTeamService {
       quotaGuard: (groupId) => this.checkQuota(groupId),
       discussionGuard: (discussion) => this.assertDiscussionNativeIdle(discussion),
       workspaceGuard: (groupId) => this.assertWorkspaceStable(groupId),
+      taskAgreement: task => this.taskAgreement(task),
       taskHook: async (job, message, status) => {
         await this.onTaskJobFinished(job, message, status);
         await this.visibility?.reconcile();
@@ -1505,14 +1506,14 @@ export class BotTeamService {
     return m;
   }
 
-  // Member sessions span tasks. Keep manual exceptions outside task records, bus events and prompts.
+  // Notes saved by clients promising private use require renewed consent.
   taskAgreement(task) {
     const digest = values => createHash('sha256').update(JSON.stringify(values)).digest('hex');
     const scope = digest([task.groupId, conversationIdOf(this.repo, task), task.taskId, this.repo.getGroup(task.groupId).workspaceCwd]);
     const base = digest([scope, task.title, task.acceptance, task.description]);
     const saved = this.repo.getMeta('task-agreement:' + task.taskId);
     const text = saved?.scope === scope ? saved.text : '';
-    return { scope, base, text, outdated: !!text && saved.base !== base, version: digest([base, saved?.revision]) };
+    return { scope, base, text, outdated: !!text && (saved.base !== base || saved.sendToBot !== true), version: digest([base, saved?.revision]) };
   }
 
   async taskPanelAction(action, input) {
@@ -1531,7 +1532,7 @@ export class BotTeamService {
       }
       // Retain an empty revision after revocation so a stale first-save cannot replay.
       await this.repo.putMeta('task-agreement:' + task.taskId, {
-        scope, base, revision: newId('agreement'), text: revoke ? '' : proposed,
+        scope, base, revision: newId('agreement'), sendToBot: !revoke && input.sendToBot === true, text: revoke ? '' : proposed,
       });
       return { saved: !revoke };
     }

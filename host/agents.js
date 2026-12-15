@@ -92,18 +92,22 @@ export class AgentPool {
     return { member, bot, group };
   }
 
-  async ensure(memberId) {
+  async ensure(memberId, agreementVersion) {
     if (this.disposed) throw new Error('Bot AgentPool is disposed');
     const { member } = this.requireMember(memberId);
     this.assertAdmission?.(member.groupId);
     const expected = this.generation(member);
-    if (this.preparing.has(memberId)) return this.preparing.get(memberId);
+    if (this.preparing.has(memberId)) {
+      const agent = await this.preparing.get(memberId);
+      if (agreementVersion === undefined || (this.requireMember(memberId).member.sessionAgreementVersion ?? null) === agreementVersion) return agent;
+      return this.ensure(memberId, agreementVersion);
+    }
     // Defer prepare until this map is populated: synchronous lifecycle hooks
     // and callers joining in the same tick see the same in-flight operation.
     const abort = new AbortController();
     const version = this.versions.get(memberId);
     this.preparationAborts.set(memberId, abort);
-    const pending = Promise.resolve().then(() => this.prepare(memberId, version, abort.signal, expected));
+    const pending = Promise.resolve().then(() => this.prepare(memberId, version, abort.signal, expected, agreementVersion));
     this.preparing.set(memberId, pending);
     try { return await pending; }
     finally {
@@ -181,7 +185,7 @@ export class AgentPool {
     }
   }
 
-  async prepare(memberId, version, signal, expected) {
+  async prepare(memberId, version, signal, expected, agreementVersion) {
     const check = () => { signal.throwIfAborted(); this.assertPreparing(memberId, version, expected); };
     check();
     await this.ready;
@@ -194,12 +198,16 @@ export class AgentPool {
     const presets = this.ctx.agentPresets || this.ctx.get('agentPresets');
     if (typeof presets?.resolve !== 'function' || typeof presets?.mount !== 'function') throw new Error('Native default Agent preset registry is unavailable');
     const staleConversation = expected.conversationId !== null && member.sessionConversationId !== expected.conversationId;
+    // Native inbox history survives resume. Never reuse an exception across
+    // versions or ordinary turns. Skill listing leaves the current scope alone.
+    const changeAgreement = agreementVersion !== undefined && (member.sessionAgreementVersion ?? null) !== agreementVersion;
+    const replaceSession = staleConversation || changeAgreement;
     let sessionId = member.sessionId;
     // A stale mapping never causes native observation/resume or id reuse, even
     // when its old log was never written or several conversations were skipped.
-    let header = !staleConversation && sessionId ? await inspectSessionHeader(this.ctx, sessionId) : undefined;
+    let header = !replaceSession && sessionId ? await inspectSessionHeader(this.ctx, sessionId) : undefined;
     check();
-    const live = !staleConversation && sessionId && this.ctx.agents.get(sessionId);
+    const live = !replaceSession && sessionId && this.ctx.agents.get(sessionId);
     let compatible = false;
     let preset;
     let storedId;
@@ -218,9 +226,9 @@ export class AgentPool {
       preset = await presets.resolve(undefined);
       check();
       if (typeof preset?.id !== 'string' || !preset.id || preset.broken) throw new Error('Native default Agent preset is invalid');
-      compatible = !staleConversation && storedId === preset.id;
+      compatible = !replaceSession && storedId === preset.id;
     }
-    const rotated = staleConversation || Boolean(header && !compatible);
+    const rotated = replaceSession || Boolean(header && !compatible);
     const next = { ...member };
     if (rotated) {
       if (sessionId) {
@@ -236,6 +244,7 @@ export class AgentPool {
     }
     if (!sessionId) sessionId = newId('session-botteam');
     next.sessionId = sessionId;
+    if (rotated) next.sessionAgreementVersion = agreementVersion ?? null;
     if (expected.conversationId !== null) next.sessionConversationId = expected.conversationId;
     if (rotated) {
       // Release all old handles owned by this membership, including detached

@@ -1094,7 +1094,7 @@ window.__ModuleLoader__.load({
       "核对执行记录": "Check execution records",
       "手动维护约定": "Manage agreement manually",
       "仅本次任务": "This task only",
-      "仅供你核对，不发送给 Bot，也不写入自动记忆。": "For your reference only. Never sent to bots or saved to automatic memory.",
+      "确认后，例外会随本任务的派发、修改和评审发给对应 Bot。撤销不影响已发出的请求。": "Once confirmed, the assigned bot or reviewer receives this exception for each delivery, revision or review of this task. Revoking it cannot recall sent requests.",
       "原约定（验收标准）": "Original acceptance criteria",
       "原约定（任务描述）": "Original task description",
       "暂无原约定": "No original agreement",
@@ -1104,7 +1104,7 @@ window.__ModuleLoader__.load({
       "确认保存": "Confirm and save",
       "拒绝修改": "Discard changes",
       "撤销例外": "Revoke exception",
-      "原约定已变化，请重新核对后保存。": "The original agreement changed. Review it before saving again.",
+      "例外尚未生效，请重新核对后保存。": "This exception is inactive. Review and save it again.",
       "约定已变化，请重新核对": "The agreement changed. Review the latest version.",
       "请确认仅本次任务的例外或撤销已保存的例外": "Confirm the task-only exception or revoke the saved one.",
       "待核实": "Unverified",
@@ -13515,14 +13515,14 @@ button.bt-discussion-tip:hover .bt-discussion-tip-text { color: var(--bt-text-2)
       const [draft, setDraft] = React.useState(null);
       const original = task.acceptance || task.description;
       const write = operation => mutate('agreement', { operation, scope: 'task', version: agreement.version,
-        ...(operation === 'confirm' ? { text: draft.trim() } : {}) });
+        ...(operation === 'confirm' ? { sendToBot: true, text: draft.trim() } : {}) });
       return h('div', null,
-        h('small', null, uiT('仅供你核对，不发送给 Bot，也不写入自动记忆。')),
+        h('small', null, uiT('确认后，例外会随本任务的派发、修改和评审发给对应 Bot。撤销不影响已发出的请求。')),
         original ? h('div', { className: 'bt-task-note' }, uiT(task.acceptance ? '原约定（验收标准）' : '原约定（任务描述）'),
           withRaw(() => h('blockquote', null, original))) : h('div', null, uiT('暂无原约定')),
         agreement.text ? h('div', { className: 'bt-task-note' }, uiT('已保存的例外'),
           withRaw(() => h('blockquote', null, agreement.text)),
-          agreement.outdated ? h('div', { role: 'alert' }, uiT('原约定已变化，请重新核对后保存。')) : null) : null,
+          agreement.outdated ? h('div', { role: 'alert' }, uiT('例外尚未生效，请重新核对后保存。')) : null) : null,
         draft === null && agreement.text ? h('div', null,
           button('修改例外', () => setDraft(agreement.text)), ' ', button('撤销例外', () => write('revoke'), offline)) :
           h('div', null, h('label', null, uiT('拟增加的例外'), h('textarea', { rows: 3, maxLength: 2000,

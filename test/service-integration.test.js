@@ -4,6 +4,7 @@ import { mkdtemp, rm, stat } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { BotTeamService, PLUGIN_INFO } from '../host/service.js';
+import { nativeFixture, deferred } from './agent-native-fixture.js';
 import { offlineUpdateDependencies } from './update-check-fixture.js';
 import { resolveConfig } from '../host/util.js';
 import { loadClient, walk, text } from './client-harness.js';
@@ -313,7 +314,7 @@ test('the real service boots, registers its routes/tools, and drives direct chat
   }
 });
 
-test('manual exceptions are scoped to a reviewed task and never enter bot context', async t => {
+test('manual exceptions stay out of shared task records and apply only to the confirmed native input', async t => {
   const home = await mkdtemp(path.join(os.tmpdir(), 'bot-team-agreement-'));
   const { ctx } = fakeCtx(path.join(home, 'storages'));
   const service = new BotTeamService(ctx, resolveConfig({
@@ -334,12 +335,38 @@ test('manual exceptions are scoped to a reviewed task and never enter bot contex
   const inspect = task => service.dispatch('task.inspect', { groupId: task.groupId, taskId: task.taskId });
   const initial = (await inspect(original)).agreement;
   const write = extra => service.dispatch('task.agreement', { groupId, taskId, scope: 'task', version: initial.version,
-    operation: 'confirm', text: 'keep-private-card', ...extra });
+    operation: 'confirm', sendToBot: true, text: 'keep-private-card', ...extra });
   for (const invalid of [{ operation: 'suggest' }, { scope: 'workspace' }, { text: ' ' }, { text: 'x'.repeat(2001) }]) {
     await assert.rejects(write(invalid), { code: 'invalid-input' });
   }
   assert.equal(repo.getMeta('task-agreement:' + taskId), undefined);
-  const results = await Promise.allSettled([write(), write()]);
+  const native = await nativeFixture(t);
+  native.pool.repo = repo;
+  native.durable.members = repo.members;
+  service.engine.pool = native.pool;
+  ctx.agents = native.ctx.agents;
+  service.engine.taskHook = () => {};
+  const submit = native.pool.submit.bind(native.pool);
+  const deliver = async (task, phase = 'dispatch') => {
+    const sent = deferred();
+    native.pool.submit = async (...args) => { await submit(...args); sent.resolve(native.calls.submissions.at(-1)); };
+    let job;
+    if (phase === 'review') {
+      service.engine.requestReview({ groupId, targetMessageId: repo.messagesOf(groupId).at(-1).messageId,
+        reviewerMembershipId: first.assigneeMembershipId, taskId: task.taskId });
+      job = service.engine.running.get(first.assigneeMembershipId);
+    } else job = service.engine.enqueueTaskTurn({ taskId: task.taskId, phase });
+    const request = await Promise.race([sent.promise, job.done.then(() => assert.fail(job.error || 'no input'))]);
+    assert.doesNotMatch(job.promptPreview, /keep-private-card|updated exception/);
+    service.engine.finishJob(job, 'done');
+    await job.done;
+    return { session: request.agent.id, input: request.input.content.map(part => part.text).join('') };
+  };
+  await write({ sendToBot: undefined });
+  const legacy = (await inspect(original)).agreement;
+  assert.equal(legacy.outdated, true);
+  assert.doesNotMatch((await deliver(original)).input, /keep-private-card/);
+  const results = await Promise.allSettled([write({ version: legacy.version }), write({ version: legacy.version })]);
   assert.equal(results.filter(r => r.status === 'fulfilled').length, 1);
   const saved = (await inspect(original)).agreement;
   assert.equal(saved.text, 'keep-private-card');
@@ -349,6 +376,12 @@ test('manual exceptions are scoped to a reviewed task and never enter bot contex
   await assert.rejects(write({ version: saved.version }), { code: 'invalid-input' });
   await repo.putGroup(priorGroup);
   const second = await service.dispatch('task.create', first);
+  const approved = await deliver(original);
+  assert.match(approved.input, /keep-private-card/);
+  assert.match((await deliver(original, 'review')).input, /keep-private-card/);
+  const unrelated = await deliver(second);
+  assert.notEqual(unrelated.session, approved.session);
+  assert.doesNotMatch(unrelated.input, /keep-private-card/);
   const other = await service.dispatch('task.create', await group('Two'));
   await assert.rejects(write({ groupId: other.groupId }), { code: 'not-found' });
   for (const task of [second, other]) {
@@ -364,12 +397,26 @@ test('manual exceptions are scoped to a reviewed task and never enter bot contex
   await assert.rejects(write({ version: saved.version }), { code: 'invalid-input' });
   const changed = (await inspect(original)).agreement;
   assert.equal(changed.outdated, true);
+  assert.doesNotMatch((await deliver(original)).input, /keep-private-card/);
   await write({ version: changed.version, text: 'updated exception' });
   const edited = (await inspect(original)).agreement;
   assert.equal(edited.text, 'updated exception');
   assert.equal(edited.outdated, false);
-  await write({ operation: 'revoke', version: edited.version });
+  const revision = await deliver(original, 'revision');
+  assert.match(revision.input, /updated exception/);
+  const count = native.calls.submissions.length;
+  native.pool.submit = async (...args) => {
+    await write({ operation: 'revoke', version: edited.version });
+    await submit(...args);
+  };
+  const pending = service.engine.enqueueTaskTurn({ taskId, phase: 'revision' });
+  await pending.done;
+  assert.match(pending.error, /任务例外已变化/);
+  assert.equal(native.calls.submissions.length, count);
   assert.equal((await inspect(original)).agreement.text, '');
+  const revoked = await deliver(original, 'revision');
+  assert.notEqual(revoked.session, revision.session);
+  assert.doesNotMatch(revoked.input, /updated exception/);
   assert.equal(repo.getMeta('task-agreement:' + taskId).text, '');
   await assert.rejects(write(), { code: 'invalid-input' });
   await repo.commitConversation(groupId, { requestId: 'next', expectedConversationId: original.conversationId });
@@ -397,7 +444,7 @@ test('rejecting a manual draft never sends an action', () => {
   assert.equal(writes.length, 0);
   field().props.onChange({ target: { value: 'edited' } });
   click('确认保存');
-  assert.deepEqual(JSON.parse(JSON.stringify(writes)), [['agreement', { operation: 'confirm', scope: 'task', version: 'v', text: 'edited' }]]);
+  assert.deepEqual(JSON.parse(JSON.stringify(writes)), [['agreement', { operation: 'confirm', scope: 'task', version: 'v', sendToBot: true, text: 'edited' }]]);
 });
 
 test('group task history, annotation revision, handoff retries and late delivery', async t => {

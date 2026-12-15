@@ -719,6 +719,7 @@ export async function openRepository(ctx, logger, openDomain = spec => ctx.stora
           // Settings and old cursor callbacks must never restore an older mapping.
           stored.sessionId = latest.sessionId;
           stored.sessionConversationId = latest.sessionConversationId;
+          stored.sessionAgreementVersion = latest.sessionAgreementVersion;
           stored.previousSessionIds = latest.previousSessionIds;
           stored.lastSeenSeq = latest.sessionId === candidate.sessionId && latest.sessionConversationId === candidate.sessionConversationId
             ? Math.max(latest.lastSeenSeq ?? 0, candidate.lastSeenSeq ?? 0) : latest.lastSeenSeq;
