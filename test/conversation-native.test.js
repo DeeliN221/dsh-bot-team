@@ -37,6 +37,39 @@ async function conversationFixture(t) {
 }
 const input = content => ({ id: 'conversation-input', role: 'user', source: { kind: 'user' }, content: content || [{ type: 'text', text: 'New work' }] });
 
+test('only factory-created or resumed hidden roots register, drain and unregister once', async t => {
+  const f = await conversationFixture(t);
+  delete f.ctx.agents.roots;
+  const events = [];
+  f.services.set('subagents', {
+    registerBackgroundRoot(agent) {
+      assert.equal(f.live.get(agent.id), agent);
+      events.push(['register', agent]);
+      return () => events.push(['unregister', agent]);
+    },
+    async drainDescendants([agent]) { events.push(['drain', agent]); },
+  });
+  const first = await f.pool.ensure('mem-1');
+  assert.equal(await f.pool.ensure('mem-1'), first);
+  await f.pool.releaseOwned(first);
+  const resumed = await f.pool.ensure('mem-1');
+  assert.equal(resumed.id, first.id);
+  assert.notEqual(resumed, first);
+  await f.pool.releaseOwned(resumed);
+  assert.deepEqual(events, [first, resumed].flatMap(agent => ['register', 'drain', 'unregister'].map(op => [op, agent])));
+});
+
+test('a rejected background registration disposes only the newly created handle', async t => {
+  const f = await conversationFixture(t);
+  f.services.set('subagents', {
+    registerBackgroundRoot() { throw new Error('not a standalone root'); },
+    drainDescendants() { assert.fail('no registration'); },
+  });
+  await assert.rejects(f.pool.ensure('mem-1'), /not a standalone root/);
+  assert.equal(f.live.size, 0);
+  assert.equal(f.pool.owned.size, 0);
+});
+
 test('multiple new conversations rotate lazily once and preserve old durable bindings', async t => {
   const f = await conversationFixture(t);
   const old = await f.pool.ensure('mem-1');
@@ -176,6 +209,35 @@ function activityFixture() {
   return { ctx, services, repo, pool, root, child, live, goals, jobs, logs, collect,
     descendants: value => { descendants = value; }, borrowed: () => { borrowed = true; }, disposals: () => disposed };
 }
+
+test('live root lookup finds unlisted descendants without claiming hidden or borrowed Bots', async () => {
+  const f = activityFixture();
+  delete f.services.agents.roots;
+  delete f.services.agents.isOwnedBy;
+  assert.equal(nativeConversationCapability(f).supported, false);
+  f.root.session = { header: { origin: 'subagent' } };
+  const other = { ...f.root, id: 'other', status: 'running' };
+  f.live.set(other.id, other);
+  const owns = f.pool.owns;
+  f.pool.owns = agent => owns(agent) || agent === other;
+  f.services.subagents.rootOf = agent => {
+    assert.equal(agent, f.child);
+    return f.root;
+  };
+  assert.deepEqual(nativeConversationCapability(f), { supported: true, missing: [] });
+  assert.deepEqual(await f.collect(), []);
+  f.child.status = 'running';
+  f.live.set(f.child.id, f.child);
+  assert.ok((await f.collect()).some(b => b.kind === 'native-agent' && b.sessionId === f.child.id));
+  f.services.subagents.rootOf = () => ({ ...f.root });
+  assert.ok((await f.collect()).some(b => b.kind === 'native-unknown'));
+  f.services.subagents.rootOf = () => { throw new Error('detached'); };
+  f.child.session = { header: { parentSession: f.root.id } };
+  assert.ok((await f.collect()).some(b => b.kind === 'native-agent' && b.sessionId === f.child.id));
+  f.live.delete(f.child.id);
+  f.borrowed();
+  assert.ok((await f.collect()).some(b => b.kind === 'native-borrowed'));
+});
 
 test('native activity reads scoped optional services only through ctx.get', async () => {
   const f = activityFixture();

@@ -1,3 +1,5 @@
+import { backgroundHeader } from './agents.js';
+
 /** Native activity is queried through public host services; no Agent is resumed. */
 function service(ctx, name) {
   // Cordis guards property access with inject declarations, even for absent
@@ -16,9 +18,12 @@ export function nativeConversationCapability({ ctx, pool } = {}) {
       return { supported: false, missing: capability?.missing || ['adapter'], reason: capability?.reason || '原生活动适配器不可用' };
     } catch (error) { return { supported: false, missing: ['adapter'], reason: String(error?.message || error) }; }
   }
-  const requirements = { agents: ['get', 'list', 'roots', 'isOwnedBy'], jobs: ['list'], goals: ['get'],
+  const requirements = { agents: ['get', 'list'], jobs: ['list'], goals: ['get'],
     subagents: ['listDescendants', 'drainDescendants'], sessionQuery: ['observeSession'] };
   const missing = [];
+  if (typeof service(ctx, 'subagents')?.rootOf === 'function') {
+    if (typeof pool?.owns !== 'function') missing.push('pool.owns');
+  } else requirements.agents.push('roots', 'isOwnedBy');
   for (const [name, methods] of Object.entries(requirements)) {
     const host = service(ctx, name);
     for (const method of methods) if (typeof host?.[method] !== 'function') missing.push(name + '.' + method);
@@ -90,6 +95,10 @@ export async function collectNativeConversationBlockers({ ctx, repo, pool, group
   const goals = service(ctx, 'goals');
   const subagents = service(ctx, 'subagents');
   const query = service(ctx, 'sessionQuery');
+  const modern = typeof subagents.rootOf === 'function';
+  const ownsRoot = agent => pool?.owns?.(agent) && (modern
+    ? !agent.parentAgent && backgroundHeader(agent.session?.header)
+    : agents.roots().includes(agent));
   const roots = new Map();
   const root = (sessionId, member) => { if (sessionId && !roots.has(sessionId)) roots.set(sessionId, member); };
   for (const member of repo.members?.values() || []) if (member.groupId === groupId) {
@@ -105,7 +114,7 @@ export async function collectNativeConversationBlockers({ ctx, repo, pool, group
   const observed = new Map();
   const checkLive = (agent, member, isRoot = false) => {
     const details = { sessionId: agent.id, membershipId: member?.membershipId };
-    if (isRoot && (!(typeof agents.roots !== 'function' || agents.roots().includes(agent)) || !pool?.owns?.(agent))) {
+    if (isRoot && !ownsRoot(agent)) {
       add('native-borrowed', '原生会话由其他所有者持有，无法关闭独立输入', details);
     }
     if (agent.status !== 'idle') add('native-agent', agent.status === 'running' ? '原生 Agent 仍在运行' : '无法确认原生 Agent 已空闲', details);
@@ -177,7 +186,19 @@ export async function collectNativeConversationBlockers({ ctx, repo, pool, group
     grew = false;
     for (const agent of agents.list()) {
       if (ids.has(agent.id)) continue;
-      const parent = [...ids].map(id => agents.get(id)).find(owner => owner && agents.isOwnedBy(agent.id, owner));
+      let parent;
+      try {
+        if (modern) {
+          // Only the manager knows the root of an unlisted live activation.
+          if (!ownsRoot(agent)) {
+            const owner = subagents.rootOf(agent);
+            if (!owner || agents.get(owner.id) !== owner) throw new Error('子代理所属会话已变更');
+            if (ids.has(owner.id)) parent = owner;
+          }
+        } else parent = [...ids].map(id => agents.get(id)).find(owner => owner && agents.isOwnedBy(agent.id, owner));
+      } catch (error) {
+        add('native-unknown', '无法确认子代理归属：' + String(error?.message || error), { sessionId: agent.id });
+      }
       // A manager-owned child can survive a missing root writer/catalog. Its
       // immutable parentSession still ties that live activity to this group.
       const parentSession = agent.session?.header?.parentSession;

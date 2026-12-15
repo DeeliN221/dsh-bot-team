@@ -208,7 +208,8 @@ function assertHiddenRoot(f, agent) {
   assert.equal(agent.session.header.cwd, f.cwd);
   assert.equal(agent.session.header.parentSession, undefined, 'a Bot must not invent a native parent Session');
   assert.equal(agent.session.header.delegationDepth ?? 0, 0);
-  assert.ok(f.ctx.agents.roots().includes(agent), 'durable hidden origin must not imply delegated runtime ownership');
+  if (typeof f.ctx.subagents.rootOf === 'function') assert.equal(f.ctx.subagents.rootOf(agent), agent);
+  else assert.ok(f.ctx.agents.roots().includes(agent), 'durable hidden origin must not imply delegated runtime ownership');
 }
 
 function assertNativeTools(f, agent) {
@@ -604,7 +605,8 @@ nativeTest('actual managed descendants and their jobs remain blockers while the 
   assert.ok(child);
   assert.equal(root.status, 'idle');
   assert.equal(child.status, 'running');
-  assert.ok(f.ctx.agents.isOwnedBy(child.id, root));
+  if (typeof f.ctx.subagents.rootOf === 'function') assert.equal(f.ctx.subagents.rootOf(child), root);
+  else assert.ok(f.ctx.agents.isOwnedBy(child.id, root));
   assert.ok((await f.ctx.subagents.listDescendants(root.id)).some(value => value.kind === 'child' && value.id === child.id));
   const collect = () => collectNativeConversationBlockers({ ctx: f.pluginCtx, repo: f.repo, pool, groupId: f.member.groupId });
   assert.ok((await collect()).some(value => value.sessionId === child.id && value.kind === 'native-agent'));

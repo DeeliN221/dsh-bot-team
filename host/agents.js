@@ -12,7 +12,7 @@ const RECURSIVE_TEAM_TOOLS = BOT_TEAM_TOOL_NAMES.filter(name => !['bot_team_list
 // Native reminders deliver through SessionController, which rejects hidden
 // origins. Leave list/delete available for old ordinary-session reminders.
 const BACKGROUND_UNDELIVERABLE_TOOLS = ['schedule_create', 'schedule_update'];
-const backgroundHeader = header => header?.origin === 'subagent'
+export const backgroundHeader = header => header?.origin === 'subagent'
   && header.parentSession === undefined && header.parentSessionId === undefined
   && header.parent === undefined && (header.delegationDepth === undefined || header.delegationDepth === 0);
 const presetOf = (header, events) => {
@@ -53,6 +53,7 @@ export class AgentPool {
     }, { global: true });
     this.offDisposed = ctx.on('agent/disposed', ({ agent }) => {
       this.detachOverlay(agent);
+      this.owned.get(agent)?.unregister?.();
       this.owned.delete(agent);
       for (const [id, entry] of this.entries) if (entry.agent === agent) this.entries.delete(id);
     }, { global: true });
@@ -173,6 +174,7 @@ export class AgentPool {
       // descendants. Close that tree's admission and await its exact handles.
       if (this.ctx.agents.get(agent.id) === agent) await this.ctx.get('subagents')?.drainDescendants?.([agent]);
       await owned.handle.dispose();
+      if (this.owned.get(agent) === owned) owned.unregister?.();
       this.drainedSessions.add(agent.id);
     });
     try {
@@ -293,11 +295,15 @@ export class AgentPool {
           ? await this.ctx.agents.resume({ ...options, resumeSessionId: sessionId })
           : await this.ctx.agents.create({ ...options, sessionId, meta: { cwd, origin: 'subagent', agentPreset: preset.id } });
         agent = handle?.agent;
-        if (agent) this.owned.set(agent, { membershipId: memberId, conversationId: expected.conversationId, handle });
         if (!agent || agent.id !== sessionId || typeof handle.dispose !== 'function') throw new Error('Background Agent factory returned an unexpected Bot session: ' + sessionId);
       }
       check();
       if (!backgroundHeader(agent.session.header) || !this.canOverlay(agent) || !sessionCwdMatches(agent.session.header.cwd, cwd)) throw new Error('Background Bot session metadata changed during activation: ' + sessionId);
+      if (handle) {
+        if (this.ctx.agents.get(sessionId) !== agent) throw new Error('Bot session was disposed during activation');
+        const unregister = this.ctx.get('subagents')?.registerBackgroundRoot?.(agent);
+        this.owned.set(agent, { membershipId: memberId, conversationId: expected.conversationId, handle, unregister });
+      }
       await this.makeSetup(memberId)(agent.ctx, agent);
       check();
       const workingDirectory = this.ctx.get('workingDirectory');
@@ -311,7 +317,8 @@ export class AgentPool {
       this.entries.set(memberId, { membershipId: memberId, sessionId, conversationId: expected.conversationId, agent });
       return agent;
     } catch (error) {
-      if (handle && agent) await this.releaseOwned(agent);
+      if (handle && this.owns(agent)) await this.releaseOwned(agent);
+      else await handle?.dispose?.();
       throw error;
     }
   }
