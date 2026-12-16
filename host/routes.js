@@ -42,7 +42,7 @@ export function registerRoutes(ctx, service) {
     path: ROUTES.bootstrap,
     methods: ['GET'],
     requestBody: 'buffered',
-    fetch: () => service.handleBootstrap(),
+    fetch: (request) => service.handleBootstrap(request),
   });
   register({
     path: ROUTES.update,

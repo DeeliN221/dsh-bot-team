@@ -352,6 +352,7 @@ window.__ModuleLoader__.load({
 
     const api = {
       bootstrap: (signal) => request(ROUTES.bootstrap, { method: 'GET', signal }),
+      navigation: (signal) => request(`${ROUTES.bootstrap}?view=navigation`, { method: 'GET', signal }),
       updateInfo: (signal) => request(ROUTES.update, { method: 'GET', signal }),
       checkUpdate: (signal) => request(ROUTES.update, { method: 'POST', signal }),
       messages: (groupId, beforeSeq) =>
@@ -1086,6 +1087,22 @@ window.__ModuleLoader__.load({
     // from the same keys at registration time; UI_EN lives beside it so a missing
     // entry falls back to Chinese instead of blank text.
     const UI_EN = {
+      "{count} 位顾问": "{count} advisors",
+      "历史会话": "Session history",
+      "仅自己可见": "Only you",
+      "搜索会话标题或顾问": "Search by session title or advisor",
+      "全部记录": "All sessions",
+      "定时成果": "Scheduled results",
+      "微信 / IM": "WeChat / IM",
+      "已归档 · 只读": "Archived · Read-only",
+      "打开原会话": "Open original session",
+      "返回列表": "Back to list",
+      "没有匹配的会话": "No matching sessions",
+      "正在读取历史会话…": "Loading session history…",
+      "无法读取会话，请检查连接或访问权限。": "Check your connection and session access, then try again.",
+      "本页没有已完成的问答": "No completed replies on this page",
+      "顾问回复": "Advisor reply",
+      "历史内容不会自动发到群里。定时任务请在任务中心管理。": "History stays out of group chat. Manage schedules in the task center.",
       "群任务": "Group tasks",
       "任务详情": "Task details",
       "验收此版": "Accept this version",
@@ -8556,6 +8573,29 @@ button.bt-discussion-tip:hover .bt-discussion-tip-text { color: var(--bt-text-2)
     // management surfaces (Bot 管理 / 设置) sit behind header icons and a foot
     // row instead of competing with the chats.
     const TEAM_NAV_CSS = `
+.btn-team-nav .btn-team-row[data-advisor-pin] { color:#245caf; background:color-mix(in srgb,#4285ee 11%,transparent); font-weight:600; }
+.btn-team-nav .btn-team-row[data-advisor-pin]:is(:hover,[data-active=true]) { background:color-mix(in srgb,currentColor 17%,transparent); }
+body[data-ds-dark-theme] .btn-team-nav .btn-team-row[data-advisor-pin] { color:#a4c5ff; }
+.btn-team-nav [data-advisor-pin] .btn-team-time { color:inherit; font-size:12px; font-weight:400; }
+.btn-team-nav .btn-advisor-history { padding-inline:10px; color:var(--dsw-alias-label-secondary); }
+.bt-advisor { box-sizing:border-box; margin:auto; padding:16px; width:min(640px,calc(100vw - 24px)); height:min(730px,calc(100dvh - 32px)); max-height:calc(100dvh - 32px); border:1px solid var(--dsw-alias-border-l1,#ddd); border-radius:16px; background:#fff; color:#202635; font:14px/1.55 system-ui,sans-serif; box-shadow:0 12px 40px #10182820; }
+body[data-ds-dark-theme] .bt-advisor { background:#1b1d22; color:#e4e9f1; border-color:#383b42; }
+.bt-advisor[open] { display:flex; flex-direction:column; gap:10px; }
+.bt-advisor::backdrop { background:#10182860; }
+.bt-advisor header,.bt-advisor section { display:flex; align-items:center; flex-wrap:wrap; gap:6px; }
+.bt-advisor header strong { flex:1; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; font-size:16px; }
+.bt-advisor input,.bt-advisor button { box-sizing:border-box; min-height:36px; background:none; font:inherit; color:inherit; border:0; padding:6px 10px; border-radius:8px; }
+.bt-advisor input { width:100%; border:1px solid var(--dsw-alias-border-l1,#9998); font-size:16px; }
+.bt-advisor button { cursor:pointer; text-align:start; }
+.bt-advisor button:is(:hover,[aria-pressed=true]),.bt-advisor article { background:color-mix(in srgb,currentColor 6%,transparent); }
+.bt-advisor button[aria-pressed=true] { font-weight:600; }
+.bt-advisor small { display:block; font-size:12px; color:var(--dsw-alias-label-secondary,inherit); }
+.bt-advisor .bt-history-scroll { flex:1; min-height:0; overflow:auto; overscroll-behavior:contain; overflow-wrap:anywhere; }
+.bt-advisor .bt-history-scroll button { display:block; width:100%; }
+.bt-advisor article { padding:10px 12px; border-radius:10px; margin:6px 0; user-select:text; white-space:pre-wrap; }
+.bt-advisor article[data-author=user] { background:color-mix(in srgb,#4d87ed 12%,transparent); }
+@media (pointer:coarse), (max-width:560px) { .bt-advisor { padding:12px; } .bt-advisor button,.btn-team-nav .btn-team-row[data-advisor-pin],.btn-team-nav .btn-team-row.btn-advisor-history { min-height:44px; } }
+
 .btn-team-nav { display:flex; flex-direction:column; min-width:0; min-height:0; max-height:100cqh; padding:0 2px 6px; font-size:14px; color:var(--dsw-alias-label-primary); }
 .btn-team-scroll { display:flex; flex-direction:column; gap:6px; min-width:0; min-height:0; flex:1 1 auto; overflow-y:auto; overflow-x:hidden; overscroll-behavior:contain; scrollbar-width:thin; }
 .btn-team-section { display:flex; flex-direction:column; gap:1px; min-width:0; }
@@ -8632,6 +8672,222 @@ button.bt-discussion-tip:hover .bt-discussion-tip-text { color: var(--bt-text-2)
       );
     }
 
+    // Descendants may be flat rows. Match the registered root and complete path components.
+    function advisorTree(snapshot, workspaceId) {
+      if (!workspaceId || snapshot?.phase !== 'ready') return [];
+      const root = snapshot.items.find(w => w.workspaceId === workspaceId);
+      if (!root?.path) return [];
+      const prefix = root.path.replace(/[\\/]+$/, '') + (root.path.includes('\\') ? '\\' : '/');
+      return snapshot.items.filter(w => w === root || w.path.startsWith(prefix));
+    }
+
+    // The native session policy leaves empty workspace headers. Scope the header rule to
+    // registered keys, including descendants promoted to roots in the flat layout.
+    function installAdvisorFilter(ctx, groups) {
+      const workspaces = ctx.get('workspaces')?.list;
+      if (!workspaces || !ctx.uiWorkspace?.registerSidebarHiddenSessions) return;
+      const listeners = new Set();
+      const style = document.createElement('style');
+      style.dataset.advisorWorkspaces = '';
+      let ids = [];
+      let rootId;
+      const sync = () => {
+        const tree = advisorTree(workspaces.getSnapshot(), rootId);
+        const css = tree.map(w => `div[style*="--dsh-workspace-indent"]:has(> span > [data-row-key="workspace:${CSS.escape(w.workspaceId)}"]) { display:none !important; }`).join('\n');
+        if (css !== style.textContent) style.textContent = css;
+        const next = tree.flatMap(w => w.sessionIds);
+        if (ids.length === next.length && ids.every((id, i) => next[i] === id)) return;
+        ids = next;
+        for (const notify of listeners) notify();
+      };
+      const selectRoot = () => {
+        const next = (teamLink.getIndex()?.groups || groups).find(group => group.advisorWorkspaceId)?.advisorWorkspaceId;
+        if (next === rootId) return;
+        rootId = next;
+        sync();
+      };
+      let release, stopList;
+      const detach = () => {
+        stopList?.(); stopList = undefined;
+        release?.(); release = undefined;
+        style.remove();
+      };
+      const refresh = () => {
+        selectRoot();
+        if (!rootId) {
+          if (release) detach();
+          return;
+        }
+        if (release) return;
+        try {
+          release = ctx.uiWorkspace.registerSidebarHiddenSessions({
+            getSnapshot: () => ids,
+            subscribe: callback => { listeners.add(callback); return () => listeners.delete(callback); },
+          });
+          stopList = workspaces.subscribe(sync);
+          document.head.appendChild(style);
+        } catch (error) {
+          detach();
+          throw error;
+        }
+      };
+      refresh();
+      const stopIndex = teamLink.subscribeIndex(refresh);
+      return () => { stopIndex(); detach(); };
+    }
+
+    function advisorRows(workspaces, sessions, workspaceId) {
+      if (workspaces?.phase !== 'ready' || sessions?.phase !== 'ready') return null;
+      const tree = advisorTree(workspaces, workspaceId);
+      const bySession = new Map();
+      const archived = new Set(workspaces.archivedSessionIds);
+      for (const w of tree) for (const id of w.sessionIds) bySession.set(id, w);
+      const rows = [];
+      for (const id of sessions.ids) {
+        const w = bySession.get(id);
+        const session = sessions.byId[id];
+        if (!w || !session || session.parentId || session.origin === 'subagent' || id.startsWith('session-botteam')) continue;
+        const title = session.displayTitle || session.title || w.title || id;
+        const scheduled = /[\\/]scheduled[\\/]/.test(w.path);
+        const parent = scheduled && tree.find(a => w.path.startsWith(a.path + '/scheduled/'));
+        const im = !!session.projectionValues?.dshImChannel || /^(微信|企业微信|飞书|钉钉|WeChat|WeCom|QQ|Telegram|Slack|Discord|DingTalk|Feishu|IM) · /i.test(session.title || title);
+        const label = [parent?.title, w.title, im && uiT('微信 / IM')].filter(Boolean).join(' · ');
+        rows.push({ id, title, label, im, scheduled, archived: archived.has(id), updatedAt: session.updatedAt });
+      }
+      return rows.sort((a, b) => b.updatedAt - a.updatedAt);
+    }
+
+    // Retain only display text and turn boundaries across pages, never raw events.
+    function advisorTranscript(records, previous = []) {
+      const text = blocks => (blocks || []).filter(b => b.type === 'text').map(b => b.text).join('');
+      const items = new Map(previous.map(row => [row.seq, row]));
+      for (const { event: { seq, type, surfaceOp, data } } of records) {
+        if (type === 'turn/end') {
+          items.set(seq, { seq, turn: data.turn, completed: (data.reason?.kind ?? data.reason) === 'completed' });
+        } else if (surfaceOp === 'append' && type === 'user/message' && data.source?.kind === 'user') {
+          items.set(seq, { seq, author: 'user', text: text(data.content) });
+        } else if (surfaceOp === 'append' && type === 'assistant/message') {
+          const blocks = data.message.content;
+          const hide = data.interrupted || blocks.some(b => b.type === 'tool-call');
+          items.set(seq, { seq, turn: data.turn, author: 'assistant', text: hide ? '' : text(blocks) });
+        }
+      }
+      const entries = [...items.values()].sort((a, b) => a.seq - b.seq);
+      const messages = [];
+      const pending = new Map();
+      for (const e of entries) {
+        if (e.author === 'user') messages.push(e);
+        else if (e.author === 'assistant') pending.set(e.turn, e);
+        else {
+          if (e.completed && pending.has(e.turn)) messages.push(pending.get(e.turn));
+          pending.delete(e.turn);
+        }
+      }
+      return { entries, messages: messages.filter(m => m.text.trim()).sort((a, b) => a.seq - b.seq) };
+    }
+
+    function AdvisorHistory({ workspaceId, onClose, onOpen }) {
+      const dialog = React.useRef(null);
+      const request = React.useRef(null);
+      const [query, setQuery] = React.useState('');
+      const [filter, setFilter] = React.useState('all');
+      const [rows, setRows] = React.useState(null);
+      const [id, setId] = React.useState(null);
+      const [page, setPage] = React.useState(null);
+      const [pending, setPending] = React.useState(false);
+      const [error, setError] = React.useState(false);
+      const [attempt, retry] = React.useReducer(n => n + 1, 0);
+      const workspaces = appCtx.get('workspaces').list;
+      const sessions = appCtx.get('sessions').list;
+      const list = () => advisorRows(workspaces.getSnapshot(), sessions.getSnapshot(), workspaceId);
+      const current = rows?.find(row => row.id === id);
+      const reset = () => {
+        request.current?.abort();
+        setId(null); setPage(null); setPending(false); setError(false);
+      };
+      React.useEffect(() => {
+        const element = dialog.current;
+        element.showModal();
+        return () => { request.current?.abort(); element.close(); };
+      }, []);
+      React.useEffect(() => {
+        const controller = new AbortController();
+        const sync = () => setRows(list());
+        let stopSessions, stopWorkspaces;
+        // This Host route is owner-only. Check again before accessing the private catalog.
+        api.navigation(controller.signal).then(data => {
+          if (controller.signal.aborted) return;
+          if (!data.ok || !data.capabilities?.advisorWorkspace || !data.groups.some(g => g.advisorWorkspaceId === workspaceId)) {
+            setError(true);
+            return;
+          }
+          stopSessions = sessions.subscribe(sync);
+          stopWorkspaces = workspaces.subscribe(sync);
+          sync();
+        }).catch(() => { if (!controller.signal.aborted) setError(true); });
+        return () => { controller.abort(); stopSessions?.(); stopWorkspaces?.(); };
+      }, [workspaceId, attempt]);
+      React.useEffect(() => { if (id && !current) reset(); }, [id, current]);
+
+      const readPage = async (sessionId, older) => {
+        reset();
+        if (!list()?.some(row => row.id === sessionId)) { setError(true); return; }
+        const controller = request.current = new AbortController();
+        setId(sessionId); setPage(older); setPending(true);
+        try {
+          const response = await appCtx.remote.session.events({
+            address: { kind: 'session', sessionId }, maxEvents: 500, maxMessages: 50,
+            ...(older && { throughSeq: older.cut, beforeSeq: older.head }),
+          }, controller.signal);
+          if (controller.signal.aborted) return;
+          if (!response.ok) throw response.error;
+          const { records, cursor, hasMore } = response.value;
+          const head = records[0]?.event.seq;
+          setPage({ ...advisorTranscript(records, older?.entries), cut: older?.cut ?? cursor, head,
+            more: hasMore && head != null && (!older || head < older.head) });
+        } catch {
+          if (!controller.signal.aborted) setError(true);
+        } finally {
+          if (!controller.signal.aborted) setPending(false);
+        }
+      };
+      const open = async () => {
+        if (!list()?.some(row => row.id === id && !row.archived)) return;
+        try {
+          await appCtx.uiWorkspace.openSession(id);
+          onOpen();
+        } catch { setError(true); }
+      };
+      const search = query.trim().toLowerCase();
+      const results = rows?.filter(row => (filter === 'all' || row[filter]) && `${row.title} ${row.label}`.toLowerCase().includes(search));
+      const button = (label, onClick, props) => h('button', { type: 'button', onClick, ...props }, uiT(label));
+      return withRaw(() => h('dialog', { ref: dialog, className: 'bt-advisor', 'aria-label': uiT('历史会话'), onCancel: onClose },
+        h('header', null,
+          current && button('返回列表', reset),
+          h('strong', null, current?.title || uiT('历史会话')),
+          button('关闭', onClose)),
+        h('small', null, uiT('历史内容不会自动发到群里。定时任务请在任务中心管理。')),
+        error && h('div', { role: 'alert' }, uiT('无法读取会话，请检查连接或访问权限。'),
+          button('重试', () => { if (id) void readPage(id, page); else { setError(false); retry(); } })),
+        current ? h('section', null,
+          h('small', null, current.label),
+          current.archived ? h('small', null, uiT('已归档 · 只读')) : button('打开原会话', open)) :
+          h('section', null,
+            h('input', { type: 'search', value: query, placeholder: uiT('搜索会话标题或顾问'), 'aria-label': uiT('搜索会话标题或顾问'), onChange: e => setQuery(e.target.value) }),
+            ...[['all','全部记录'],['im','微信 / IM'],['scheduled','定时成果']].map(([key, label]) =>
+              button(label, () => setFilter(key), { key, 'aria-pressed': filter === key }))),
+        h('div', { key: id || 'list', className: 'bt-history-scroll', tabIndex: 0 },
+          (!rows || pending) && !error && h('div', { role: 'status' }, uiT('正在读取历史会话…')),
+          current && page?.more && !pending && button('加载更早的消息', () => readPage(id, page)),
+          current && page && !page.messages.length && h('p', null, uiT('本页没有已完成的问答')),
+          current && page?.messages.map(m => h('article', { key: m.seq, 'data-author': m.author },
+            h('small', null, uiT(m.author === 'user' ? '我' : '顾问回复')), m.text)),
+          !current && results?.length === 0 && h('p', null, uiT('没有匹配的会话')),
+          !current && results?.map(row => h('button', { key: row.id, type: 'button', onClick: () => readPage(row.id, null) },
+            row.title, h('small', null, [row.label, row.updatedAt && new Date(row.updatedAt).toLocaleDateString(), row.archived && uiT('已归档 · 只读')].filter(Boolean).join(' · '))))),
+      ));
+    }
+
     /**
      * The host sidebar's 智能体团队 tab.
      *
@@ -8691,8 +8947,15 @@ button.bt-discussion-tip:hover .bt-discussion-tip-text { color: var(--bt-text-2)
         if (externalScroller) externalScroller(node);
       };
 
-      const model = buildSidebarModel(index || {});
-      const sections = collapsed || {};
+      const [historyOpen, setHistoryOpen] = React.useState(false);
+      const hub = index?.groups.find(group => group.advisorWorkspaceId && !isDirectGroup(group));
+      const pin = hub && props?.wide !== false;
+      const model = buildSidebarModel(pin ? { ...index, groups: index.groups.filter(group => group !== hub) } : index || {});
+      if (pin) model.groupCount++;
+      const preference = hub && `advisor:${hub.advisorWorkspaceId}`;
+      const sections = hub && !collapsed[preference]
+        ? { ...collapsed, [SECTION_DIRECT]: true, [SECTION_GROUPS]: false, [preference]: true }
+        : collapsed;
       const activeGroupId = (index && index.activeGroupId) || localActive;
       const isCollapsed = (key) => sections[key] === true;
       const toggleSection = (key) => {
@@ -8750,7 +9013,7 @@ button.bt-discussion-tip:hover .bt-discussion-tip-text { color: var(--bt-text-2)
         return `${group.title}\n${prefix}${cleanPreview(last.text, 80) || uiT('[消息]')}`;
       };
 
-      const row = ({ key, name, active, running, time, tooltip, indent, avatar, onClick }) =>
+      const row = ({ key, name, active, running, time, tooltip, indent, avatar, onClick, pinned }) =>
         h(
           'button',
           {
@@ -8759,6 +9022,7 @@ button.bt-discussion-tip:hover .bt-discussion-tip-text { color: var(--bt-text-2)
             className: 'btn-team-row',
             'data-active': active ? 'true' : 'false',
             'data-indent': indent ? 'true' : undefined,
+            'data-advisor-pin': pinned ? 'true' : undefined,
             'aria-current': active ? 'true' : undefined,
             'aria-label': running ? `${name}${uiT('（回复中）')}` : name,
             title: tooltip,
@@ -8768,6 +9032,8 @@ button.bt-discussion-tip:hover .bt-discussion-tip-text { color: var(--bt-text-2)
           h('span', { className: 'btn-team-name' }, name),
           running ? h('span', { className: 'btn-team-dot', 'aria-hidden': true }) : null,
           time ? h('span', { className: 'btn-team-time' }, time) : null,
+          pinned ? h('svg', { viewBox: '0 0 24 24', width: 15, height: 15, fill: 'none', stroke: 'currentColor', strokeWidth: 1.8, strokeLinejoin: 'round', 'aria-hidden': true },
+            h('path', { d: 'M14 3l7 7-3 1-4 4v4l-9-9h4l4-4zM9.5 14.5L4 20' })) : null,
         );
 
       const directRow = (entry) => {
@@ -8792,7 +9058,8 @@ button.bt-discussion-tip:hover .bt-discussion-tip-text { color: var(--bt-text-2)
           name: group.title,
           active: group.groupId === activeGroupId,
           running: group.running === true,
-          time: last ? formatListTime(last.createdAt) : '',
+          pinned: group === hub,
+          time: group === hub ? uiT('{count} 位顾问', { count: group.memberIds?.length || 0 }) : last ? formatListTime(last.createdAt) : '',
           tooltip: groupTooltip(group),
           indent,
           avatar: h(GroupAvatar, { group, size: 20 }),
@@ -8878,6 +9145,7 @@ button.bt-discussion-tip:hover .bt-discussion-tip-text { color: var(--bt-text-2)
       const groupsBody = isCollapsed(SECTION_GROUPS)
         ? null
         : [
+            hub ? groupRow(hub, false) : null,
             model.folders.map(folderBlock),
             model.folders.length > 0 ? ungroupedHead : null,
             model.folders.length > 0 ? ungroupedBlock : model.ungrouped.map((group) => groupRow(group, false)),
@@ -8885,6 +9153,7 @@ button.bt-discussion-tip:hover .bt-discussion-tip-text { color: var(--bt-text-2)
           ];
 
       const contentValues = [
+        hub?.title,
         ...model.direct.map((entry) => entry.bot && entry.bot.name),
         ...model.direct.map((entry) => entry.group && entry.group.title),
         ...model.folders.map((entry) => entry.folder.title),
@@ -8977,6 +9246,13 @@ button.bt-discussion-tip:hover .bt-discussion-tip-text { color: var(--bt-text-2)
           h(
             'div',
             { className: 'btn-team-foot' },
+            hub ? h('button', { type: 'button', className: 'btn-team-row btn-advisor-history', onClick: () => setHistoryOpen(true) },
+              h('svg', { viewBox: '0 0 24 24', width: 17, height: 17, fill: 'none', stroke: 'currentColor', strokeWidth: 1.7, 'aria-hidden': true },
+                h('path', { d: 'M3 5v5h5M3 10a9 9 0 1 1 1 7M12 7v5l4 2' })),
+              h('span', { className: 'btn-team-name' }, uiT('历史会话')),
+              h('span', { className: 'btn-team-time' }, uiT('仅自己可见'))) : null,
+            hub && historyOpen ? h(AdvisorHistory, { key: hub.groupId, workspaceId: hub.advisorWorkspaceId,
+              onClose: () => setHistoryOpen(false), onOpen: () => { setHistoryOpen(false); closeNarrowDrawer(); } }) : null,
             h(
               'button',
               {
@@ -11479,7 +11755,7 @@ button.bt-discussion-tip:hover .bt-discussion-tip-text { color: var(--bt-text-2)
         icon: 'file',
         run: chooseFiles,
       });
-      addMenuAction('添加', {
+      if (!group?.advisorWorkspaceId) addMenuAction('添加', {
         key: 'folder',
         label: '文件夹',
         alias: 'folder',
@@ -11488,7 +11764,7 @@ button.bt-discussion-tip:hover .bt-discussion-tip-text { color: var(--bt-text-2)
         disabled: workspaceLocked || sending || workspaceSaving,
         run: () => setProjectDialogOpen(true),
       });
-      addMenuAction('添加', {
+      if (!group?.advisorWorkspaceId) addMenuAction('添加', {
         key: 'skill',
         label: '技能',
         alias: 'skill',
@@ -12193,7 +12469,7 @@ button.bt-discussion-tip:hover .bt-discussion-tip-text { color: var(--bt-text-2)
         setBusy(true);
         setError('');
         try {
-          const payload = { title, topic, workspaceCwd, avatar, folderId: folder || null };
+          const payload = { title, topic, avatar, folderId: folder || null, ...(!group?.advisorWorkspaceId && { workspaceCwd }) };
           const result = group
             ? await api.action('group.update', { groupId: group.groupId, ...payload })
             : await api.action('group.create', payload);
@@ -12297,7 +12573,7 @@ button.bt-discussion-tip:hover .bt-discussion-tip-text { color: var(--bt-text-2)
           ),
         ),
         h(Field, { label: '话题（可选）' }, h('textarea', { style: { ...S.input, minHeight: 70 }, value: topic, onChange: (event) => setTopic(event.target.value), placeholder: '这个群要讨论什么' })),
-        h(
+        !group?.advisorWorkspaceId && h(
           Field,
           {
             label: '工作目录（可选，绝对路径）',
@@ -14976,18 +15252,21 @@ button.bt-discussion-tip:hover .bt-discussion-tip-text { color: var(--bt-text-2)
       if (!layout || typeof layout.selectPanel !== 'function'
         || !ctx.slots || typeof ctx.slots.entries !== 'function') return () => {};
       let disposeNavigation = null;
+      let disposeFilter = null;
       let disposed = false;
       const controller = typeof AbortController === 'function' ? new AbortController() : null;
       Promise.resolve()
-        .then(() => api.bootstrap(controller ? controller.signal : undefined))
+        .then(() => api.navigation(controller ? controller.signal : undefined))
         .then((payload) => {
-          if (disposed || !landingEnabled(payload)) return;
-          disposeNavigation = startHostNavigation(ctx, layout);
+          if (disposed) return;
+          if (payload?.ok && payload.capabilities?.advisorWorkspace) disposeFilter = installAdvisorFilter(ctx, payload.groups);
+          if (landingEnabled(payload)) disposeNavigation = startHostNavigation(ctx, layout);
         })
         .catch(() => { /* an unreadable bootstrap keeps the native default */ });
       return () => {
         disposed = true;
         if (controller) controller.abort();
+        disposeFilter?.();
         if (disposeNavigation) disposeNavigation();
       };
     }
@@ -15101,7 +15380,7 @@ button.bt-discussion-tip:hover .bt-discussion-tip-text { color: var(--bt-text-2)
     }
 
     return {
-      inject: ['slots', 'locale', 'layout', 'uiWorkspace', 'remote', 'remote.account'],
+      inject: ['slots', 'locale', 'layout', 'uiWorkspace', 'remote', 'remote.account', 'remote.session'],
       apply(ctx) {
         appCtx = ctx;
         if (ctx.provide) ctx.effect(() => ctx.provide('botTeamTaskSearch', Object.freeze({

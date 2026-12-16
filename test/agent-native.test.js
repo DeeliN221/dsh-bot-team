@@ -394,6 +394,18 @@ test('overlay setup failure rolls back the unpublished Agent and retries the sam
   assert.equal(agent.ctx.listeners.get('agent/request').length, 1);
 });
 
+test('advisor replies cannot run private lookups, including late tools, and release guards on disposal', async t => {
+  const f = await nativeFixture(t);
+  f.repo.getGroup('grp-1').advisorWorkspaceId = 'demo';
+  const agent = await f.pool.ensure('mem-1');
+  assert.ok([...agent.ctx.restrictions].some(policy => policy.allow?.length === 0));
+  for (const name of ['bash', 'read', 'session_fts_search', 'bot_team_list', 'late_plugin']) {
+    assert.ok([...agent.ctx.guards].some(guard => guard({ agent, name })));
+  }
+  await f.pool.disposeMember('mem-1');
+  assert.equal(agent.ctx.guards.size, 0);
+});
+
 test('late tool guards block undeliverable reminders but leave native delegation and questions available', async t => {
   const f = await nativeFixture(t);
   f.services.set('tools', { get: () => undefined });

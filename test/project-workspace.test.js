@@ -6,7 +6,7 @@ import path from 'node:path';
 import { BotTeamService } from '../host/service.js';
 import { offlineUpdateDependencies } from './update-check-fixture.js';
 import { openRepository } from '../host/domain.js';
-import { renderGroupContext } from '../host/prompt.js';
+import { renderGroupContext, renderPersona } from '../host/prompt.js';
 import { resolveConfig } from '../host/util.js';
 import { defaultWorkspaceDir, normalizeWorkspacePath, validateProjectWorkspace } from '../host/workspace.js';
 
@@ -72,6 +72,35 @@ async function fixture(t) {
   });
   return { service, root, project, group, bot, ctx, config, domain, storage, records, frames };
 }
+
+test('an advisor group keeps an independent directory and never loads a direct persona', async t => {
+  const { service, project, bot, group, domain, ctx } = await fixture(t);
+  ctx.get = key => key === 'workspaceRegistry' ? { get: id => id === 'demo' ? { id } : undefined } : undefined;
+  const create = { title: 'Advisors', advisorWorkspaceId: 'demo' };
+  await assert.rejects(service.createGroup({ ...create, advisorWorkspaceId: 'missing' }), { code: 'not-found' });
+  await assert.rejects(service.createGroup({ ...create, workspaceCwd: project }), { code: 'invalid-input' });
+  await assert.rejects(service.createGroup({ ...create, advisorWorkspaceId: 'bad/id' }), { code: 'invalid-input' });
+  const results = await Promise.allSettled([service.createGroup(create), service.createGroup(create)]);
+  assert.deepEqual(results.map(r => r.status).sort(), ['fulfilled', 'rejected']);
+  const { groupId } = results.find(r => r.status === 'fulfilled').value;
+  await service.addMember({ groupId, botId: bot.botId });
+  const text = renderPersona(service.repo, { get: () => assert.fail('private persona read') }, bot.botId, groupId);
+  assert.match(text, /Project Bot/);
+  assert.match(text, /私聊/);
+  await assert.rejects(service.dispatch('group.workspace.set', { groupId, workspaceCwd: project }), { code: 'invalid-input' });
+  await assert.rejects(service.updateGroup({ groupId, workspaceCwd: project }), { code: 'invalid-input' });
+  const updated = await service.updateGroup({ groupId, title: 'Team', avatar: null });
+  assert.equal(updated.title, 'Team');
+  const navigation = await service.handleBootstrap(new Request('http://localhost/api/bot-team.bootstrap?view=navigation'));
+  const payload = await navigation.json();
+  assert.deepEqual(payload.groups, [{ advisorWorkspaceId: 'demo' }]);
+  assert.equal(payload.members, undefined);
+  assert.equal(payload.capabilities.advisorWorkspace, true);
+  const reopened = await openRepository({ storageDomain: { open: async () => domain } }, null);
+  assert.equal(reopened.getGroup(groupId).advisorWorkspaceId, 'demo');
+  assert.equal(reopened.getGroup(group.groupId).advisorWorkspaceId, undefined);
+  assert.equal((await service.bootstrapPayload()).groups.find(g => g.groupId === groupId).memberIds.length, 1);
+});
 
 test('project selection persists for direct and group chats, broadcasts, and resets without deleting files', async (t) => {
   const f = await fixture(t);

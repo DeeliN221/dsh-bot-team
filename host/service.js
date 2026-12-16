@@ -432,7 +432,16 @@ export class BotTeamService {
     return this.withReady(() => json(this.healthPayload()));
   }
 
-  handleBootstrap() {
+  handleBootstrap(request) {
+    // The initial sidebar and the private catalog need neither chat previews nor model discovery.
+    if (request && new URL(request.url).searchParams.get('view') === 'navigation') {
+      return this.withReady(() => json({
+        ok: true,
+        capabilities: { advisorWorkspace: true },
+        config: { defaultLanding: this.config.defaultLanding },
+        groups: this.groupChats().filter(g => g.advisorWorkspaceId).map(({ advisorWorkspaceId }) => ({ advisorWorkspaceId })),
+      }));
+    }
     return this.withReady(async () => json(await this.bootstrapPayload()));
   }
 
@@ -490,7 +499,7 @@ export class BotTeamService {
     }));
     return {
       ok: true,
-      capabilities: { conversations: this.conversationCapability().supported, expectedConversationId: true },
+      capabilities: { conversations: this.conversationCapability().supported, expectedConversationId: true, advisorWorkspace: true },
       bots: this.repo.allBots(),
       groups,
       folders: this.repo.allFolders(),
@@ -2173,6 +2182,25 @@ export class BotTeamService {
 
   async createGroup(input) {
     const title = requireText(input.title, '群名称', 120);
+    // Only a fresh group can opt in. Existing conversations may already contain private instructions.
+    const advisorWorkspaceId = input.advisorWorkspaceId;
+    if (advisorWorkspaceId !== undefined) {
+      if (typeof advisorWorkspaceId !== 'string' || !/^[a-zA-Z0-9_-]{1,128}$/.test(advisorWorkspaceId) || input.workspaceCwd) {
+        throw new ServiceError('invalid-input', '顾问群需要工作区 ID，并使用独立的群目录');
+      }
+      if (!this.ctx.get('workspaceRegistry')?.get(advisorWorkspaceId)) throw new ServiceError('not-found', '顾问工作区不存在');
+      if (this.creatingAdvisor || this.groupChats().some(group => group.advisorWorkspaceId)) throw new ServiceError('conflict', '已有顾问群');
+      this.creatingAdvisor = true;
+      try {
+        return await this.createChatRecord(input, title, advisorWorkspaceId);
+      } finally {
+        this.creatingAdvisor = false;
+      }
+    }
+    return this.createChatRecord(input, title);
+  }
+
+  async createChatRecord(input, title, advisorWorkspaceId) {
     if (this.groupChats().length >= this.config.maxGroups) {
       throw new ServiceError('limit', `群数量已达上限 ${this.config.maxGroups}`);
     }
@@ -2188,6 +2216,7 @@ export class BotTeamService {
     const group = {
       groupId,
       kind: 'group',
+      ...(advisorWorkspaceId ? { advisorWorkspaceId } : {}),
       title,
       topic: optionalText(input.topic, 2000),
       workspaceCwd: groupWorkspace,
@@ -2206,7 +2235,9 @@ export class BotTeamService {
 
   async updateGroup(input) {
     const groupId = String(input.groupId || '');
-    if (!this.repo.getGroup(groupId)) throw new ServiceError('not-found', '群不存在');
+    const current = this.repo.getGroup(groupId);
+    if (!current) throw new ServiceError('not-found', '群不存在');
+    if (current.advisorWorkspaceId && input.workspaceCwd) throw new ServiceError('invalid-input', '顾问群使用独立的群目录');
     const commit = async (workspace = {}) => {
       let folder;
       if (input.folderId !== undefined) {

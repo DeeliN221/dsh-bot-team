@@ -147,6 +147,20 @@ test('the team list registers only once the shell declares its slot', () => {
   shell.dispose();
 });
 
+test('advisor group is pinned once above folders, while direct chats initially stay folded', () => {
+  const client = loadClient({ localStorage: memory() });
+  const hub = groupChat({ groupId: 'hub', title: '顾问组', advisorWorkspaceId: 'root' });
+  boot(client, null, { groups: [directChat(BOT), groupChat({ folderId: 'f' }), hub], folders: [{ folderId: 'f', title: '聊天' }] });
+  const tree = client.render(client.TeamsSidebarSection, { wide: true });
+  assert.deepEqual(rows(tree).map(nameOf), ['顾问组', '发布小组', '在页面中管理', 'Bot Team 设置']);
+  assert.match(text(rows(tree)[0]), /2 位顾问/);
+  assert.match(text(tree), /历史会话.*仅自己可见/);
+  const toggle = walk(tree).find(n => n.type === 'button' && text(n).startsWith('单聊'));
+  toggle.props.onClick();
+  const expanded = client.remount(client.TeamsSidebarSection, { wide: true });
+  assert.ok(byName(expanded, BOT.name));
+});
+
 // ── the list itself ───────────────────────────────────────────────────────
 
 test('the list shows one line per single chat and per group, like the session tree', () => {

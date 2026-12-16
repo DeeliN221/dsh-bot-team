@@ -910,7 +910,7 @@ export class Engine {
       if (job.finished) return;
 
       try {
-        await this.personas.refresh(bot.botId);
+        if (!this.repo.getGroup(job.groupId)?.advisorWorkspaceId) await this.personas.refresh(bot.botId);
       } catch (error) {
         this.logger?.warn?.(`bot-team: refresh persona ${bot.botId} failed: ${String(error)}`);
       }
