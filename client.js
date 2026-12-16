@@ -1109,9 +1109,10 @@ window.__ModuleLoader__.load({
       "退回此版": "Return this version",
       "发起修改": "Request revision",
       "核对执行记录": "Check execution records",
-      "手动维护约定": "Manage agreement manually",
+      "任务约定": "Task agreement",
       "仅本次任务": "This task only",
-      "确认后，例外会随本任务的派发、修改和评审发给对应 Bot。撤销不影响已发出的请求。": "Once confirmed, the assigned bot or reviewer receives this exception for each delivery, revision or review of this task. Revoking it cannot recall sent requests.",
+      "确认后，例外会随本任务的派发、修改和评审发给对应 Bot。": "After confirmation, each dispatch, revision or review sends this exception to the corresponding bot.",
+      "撤销不影响已发出的请求。": "Revoking it cannot recall requests already sent.",
       "原约定（验收标准）": "Original acceptance criteria",
       "原约定（任务描述）": "Original task description",
       "暂无原约定": "No original agreement",
@@ -5139,18 +5140,78 @@ body[data-ds-dark-theme] .bt-root {
   color-scheme: dark;
 }
 .bt-root { -webkit-font-smoothing: antialiased; }
-.bt-task-panel { padding:10px; color:var(--bt-text); font-size:13px; line-height:1.55; overflow-wrap:anywhere; border-bottom:1px solid var(--bt-border); min-width:0; }
-.bt-task-panel :is(select,input,textarea) { display:block; width:100%; min-width:0; box-sizing:border-box; padding:6px; margin:6px 0; font:inherit; background:var(--bt-surface); color:inherit; border:1px solid var(--bt-border-strong); border-radius:6px; }
-.bt-task-detail { display:flex; flex-direction:column; gap:6px; }
-.bt-task-detail button { align-self:flex-start; max-width:100%; cursor:pointer; }
-.bt-task-detail button:disabled { opacity:.55; cursor:default; }
-.bt-task-detail summary { cursor:pointer; padding:4px 0; font-weight:500; }
-.bt-task-detail small, .bt-task-events time { color:var(--bt-text-2); font-variant-numeric:tabular-nums; }
-.bt-task-note, .bt-task-detail pre { border-radius:6px; background:var(--bt-bg-soft); padding:8px; margin:5px 0; }
-.bt-task-detail pre, .bt-task-detail blockquote { white-space:pre-wrap; max-height:220px; overflow:auto; font:inherit; margin:4px 0; }
-.bt-task-events { max-height:192px; overflow:auto; }
-.bt-task-events button { display:block; padding:5px 6px; width:100%; text-align:left; border:0; background:none; color:var(--bt-accent); font:inherit; }
-.bt-task-events button:hover { background:var(--bt-accent-soft); }
+.bt-task-panel { --task-ok:#047857; --task-action:#255bd6; --task-hit:32px; padding:12px 10px; color:var(--bt-text); font-size:13px; line-height:1.55; overflow-wrap:anywhere; border-bottom:1px solid var(--bt-border); min-width:0; }
+body[data-ds-dark-theme] .bt-task-panel { --task-ok:#77dfb1; --task-action:var(--bt-accent); }
+.bt-task-panel :is(select,input,textarea) { display:block; width:100%; min-width:0; min-height:var(--task-hit); box-sizing:border-box; padding:6px; margin:6px 0; font:inherit; background:var(--bt-surface); color:inherit; border:1px solid var(--bt-border-strong); border-radius:6px; }
+.bt-task-picker { position:relative; display:flex; gap:10px; align-items:center; justify-content:space-between; min-height:var(--task-hit); padding:0 8px; margin-bottom:8px; border:1px solid var(--bt-border-strong); border-radius:6px; color:var(--bt-text-strong); font-size:16px; }
+.bt-task-picker:focus-within { outline:2px solid var(--bt-accent); }
+.bt-task-picker select { position:absolute; inset:0; margin:0; height:100%; opacity:0; cursor:pointer; }
+.bt-task-detail { display:flex; flex-direction:column; gap:8px; }
+.bt-task-detail h3 { margin:0; font-size:16px; line-height:1.4; color:var(--bt-text-strong); }
+.bt-task-detail :is(button,summary) { box-sizing:border-box; cursor:pointer; min-height:var(--task-hit); max-width:100%; }
+.bt-root .bt-task-detail :is(button,summary):focus-visible { outline:2px solid var(--bt-accent); outline-offset:-2px; }
+.bt-task-detail summary { padding:6px 0; font-weight:600; }
+.bt-task-detail summary::marker { color:var(--bt-text-2); font-size:.85em; }
+.bt-task-detail > details, .bt-task-notes { border-top:1px solid var(--bt-border); }
+.bt-task-detail small, .bt-task-events time { color:var(--bt-text-2); font-size:12px; font-weight:400; font-variant-numeric:tabular-nums; }
+.bt-task-detail summary small { margin-inline-start:6px; }
+.bt-task-detail [role=alert] { color:var(--bt-danger-text); font-weight:600; }
+.bt-task-row { display:flex; flex-wrap:wrap; gap:4px 10px; align-items:center; }
+.bt-task-row > * { min-width:0; }
+.bt-task-action { display:inline-flex; gap:6px; align-items:center; justify-content:center; background:var(--bt-surface); border:1px solid var(--bt-border-strong); border-radius:6px; font:inherit; font-weight:500; color:inherit; padding:4px 10px; }
+.bt-task-action[data-intent=primary] { color:var(--bt-bg); background:var(--task-action); border-color:transparent; }
+.bt-task-action[data-intent=danger] { color:var(--bt-danger-text); background:none; border-color:transparent; }
+.bt-task-state { justify-content:space-between; color:var(--bt-text-2); }
+.bt-task-state strong { color:var(--bt-text); }
+.bt-task-state[data-unverified=true] { background:var(--bt-warn-bg); border:1px solid var(--bt-warn-border); border-radius:6px; padding:10px; gap:8px; }
+.bt-task-state[data-unverified=true] strong, .bt-task-warning, .bt-task-risk strong { color:var(--bt-warn-title); font-weight:650; }
+.bt-task-refresh { position:relative; min-width:var(--task-hit); padding:4px; background:transparent; border-color:transparent; }
+.bt-task-refresh svg { width:20px; height:20px; }
+.bt-task-refresh span { display:none; position:absolute; right:0; top:calc(100% + 4px); z-index:1; white-space:nowrap; padding:4px 8px; border-radius:5px; background:var(--bt-text); color:var(--bt-bg); font-size:12px; pointer-events:none; }
+.bt-task-refresh:focus-visible span { display:block; }
+.bt-task-handoff, .bt-task-saved, .bt-task-note, .bt-task-detail pre { border-radius:6px; padding:10px; background:var(--bt-bg-soft); }
+.bt-task-handoff strong { font-size:15px; }
+.bt-task-state small, .bt-task-handoff small { display:block; text-wrap:balance; }
+.bt-task-handoff small { margin-top:8px; }
+.bt-task-ok { color:var(--task-ok); font-weight:600; }
+.bt-task-agreement { display:grid; gap:10px; padding-block:4px; }
+.bt-task-saved { background:var(--bt-accent-soft); }
+.bt-task-risk { color:var(--bt-text-2); text-wrap:pretty; }
+.bt-task-detail pre, .bt-task-detail blockquote { white-space:pre-wrap; max-height:220px; overflow:auto; font:inherit; margin:4px 0 0; }
+.bt-task-notes { padding-top:10px; }
+.bt-task-note { margin:6px 0; }
+.bt-task-note summary { color:var(--bt-text-2); font-weight:400; }
+.bt-task-note blockquote { margin:0; padding:6px 8px; color:var(--bt-text-2); background:var(--bt-surface); border-inline-start:1px solid var(--bt-text-3); }
+.bt-task-note .bt-task-row { justify-content:flex-end; margin-top:8px; }
+.bt-task-events { container-type:inline-size; max-height:calc(6 * var(--task-hit)); overflow:auto; }
+.bt-task-events button { display:grid; grid-template-columns:3em 8px minmax(0,1fr) auto; gap:10px; align-items:center; padding:4px 8px; width:100%; text-align:left; border:0; border-radius:5px; background:none; color:inherit; font:inherit; }
+.bt-task-events button::before { content:''; grid-area:1 / 2; border:1px solid var(--bt-text-3); border-radius:50%; box-sizing:border-box; height:8px; }
+.bt-task-events button:last-child { font-weight:600; }
+.bt-task-events button:last-child::before { background:var(--task-action); border-color:var(--task-action); }
+.bt-task-jump { opacity:0; color:var(--task-action); font-size:12px; font-weight:500; }
+.bt-task-events button:focus-visible .bt-task-jump { opacity:1; }
+.bt-task-jump kbd { display:none; margin-inline-start:6px; padding:0 4px; border-radius:4px; background:var(--bt-surface); color:var(--bt-text-2); border:1px solid var(--bt-border-strong); font:inherit; }
+@media (hover:hover) and (pointer:fine) {
+  .bt-task-state[data-unverified=false] > div { flex:1; }
+  @container (min-width:320px) { .bt-task-jump kbd { display:inline-block; } }
+}
+.bt-task-detail .bt-task-diff { margin:0; padding:0; }
+.bt-task-diff span { display:block; padding:4px 10px 4px 26px; text-indent:-16px; }
+.bt-task-remove { background:var(--bt-danger-bg); color:var(--bt-danger-text); }
+.bt-task-add { background:color-mix(in srgb,var(--task-ok) 9%,var(--bt-surface)); color:var(--task-ok); }
+@media (hover:hover) {
+  .bt-task-refresh:hover span { display:block; }
+  .bt-task-events button:hover { background:var(--bt-accent-soft); }
+  .bt-task-events button:hover .bt-task-jump { opacity:1; }
+  .bt-task-action:enabled:hover { border-color:var(--bt-text-3); }
+}
+@media (hover:none), (pointer:coarse) {
+  .bt-task-panel { --task-hit:44px; }
+  .bt-task-panel :is(select,input,textarea) { font-size:16px; }
+  .bt-task-refresh span { display:block; position:static; white-space:normal; padding:0; background:none; color:inherit; font-size:inherit; }
+  .bt-task-refresh svg { display:none; }
+  .bt-task-jump { opacity:1; }
+}
 .bt-root button { transition: background-color .14s ease, border-color .14s ease, color .14s ease, box-shadow .14s ease, filter .14s ease; }
 .bt-root button:hover { filter: brightness(0.985); }
 .bt-root button:active { filter: brightness(0.96); }
@@ -13760,10 +13821,12 @@ body[data-ds-dark-theme] .bt-advisor { background:#1b1d22; color:#e4e9f1; border
       const tasks = props.group.tasks || [];
       const [id, setId] = React.useState(props.initialId || tasks.at(-1)?.taskId);
       const task = tasks.find(item => item.taskId === id);
-      return h('section', { className: 'bt-task-panel' },
-        h('label', null, uiT('群任务'), h('select', { value: id || '', onChange: e => setId(e.target.value) },
-          !task ? h('option', { value: id || '' }, uiT('任务详情')) : null,
-          tasks.map(item => h('option', { key: item.taskId, value: item.taskId }, item.title)))),
+      return h('section', { className: 'bt-task-panel', 'aria-label': uiT('群任务') },
+        tasks.length > 1 || !task ? h('div', { className: 'bt-task-picker' },
+          h('strong', { 'aria-hidden': true, raw: true }, task?.title || uiT('任务详情')), h(SidebarChevron, { collapsed: false }),
+          h('select', { value: id || '', 'aria-label': uiT('群任务'), onChange: e => setId(e.target.value) },
+            !task ? h('option', { value: id || '' }, uiT('任务详情')) : null,
+            tasks.map(item => h('option', { key: item.taskId, value: item.taskId, raw: true }, item.title)))) : null,
         id ? h(TaskDetail, { ...props, key: id, id, record: task }) : null);
     }
 
@@ -13772,19 +13835,22 @@ body[data-ds-dark-theme] .bt-advisor { background:#1b1d22; color:#e4e9f1; border
       const original = task.acceptance || task.description;
       const write = operation => mutate('agreement', { operation, scope: 'task', version: agreement.version,
         ...(operation === 'confirm' ? { sendToBot: true, text: draft.trim() } : {}) });
-      return h('div', null,
-        h('small', null, uiT('确认后，例外会随本任务的派发、修改和评审发给对应 Bot。撤销不影响已发出的请求。')),
-        original ? h('div', { className: 'bt-task-note' }, uiT(task.acceptance ? '原约定（验收标准）' : '原约定（任务描述）'),
-          withRaw(() => h('blockquote', null, original))) : h('div', null, uiT('暂无原约定')),
-        agreement.text ? h('div', { className: 'bt-task-note' }, uiT('已保存的例外'),
-          withRaw(() => h('blockquote', null, agreement.text)),
+      const editing = draft !== null || !agreement.text;
+      return h('div', { className: 'bt-task-agreement' },
+        original ? h('div', null, h('small', null, uiT(task.acceptance ? '原约定（验收标准）' : '原约定（任务描述）')),
+          h('blockquote', { raw: true }, original)) : h('div', null, uiT('暂无原约定')),
+        agreement.text ? h('div', { className: 'bt-task-saved' }, h('strong', null, uiT('已保存的例外')),
+          h('blockquote', { raw: true }, agreement.text),
           agreement.outdated ? h('div', { role: 'alert' }, uiT('例外尚未生效，请重新核对后保存。')) : null) : null,
-        draft === null && agreement.text ? h('div', null,
-          button('修改例外', () => setDraft(agreement.text)), ' ', button('撤销例外', () => write('revoke'), offline)) :
-          h('div', null, h('label', null, uiT('拟增加的例外'), h('textarea', { rows: 3, maxLength: 2000,
-            value: draft ?? '', onChange: e => setDraft(e.target.value) })),
-          button('确认保存', () => write('confirm'), offline || !draft?.trim() || (!agreement.outdated && draft.trim() === agreement.text)),
-          ' ', button('拒绝修改', () => setDraft(null), draft === null)));
+        editing ? h('label', null, uiT('拟增加的例外'), h('textarea', { rows: 3, maxLength: 2000,
+          value: draft ?? '', onChange: e => setDraft(e.target.value) })) : null,
+        h('div', { className: 'bt-task-risk' }, uiT('确认后，例外会随本任务的派发、修改和评审发给对应 Bot。'), ' ',
+          h('strong', null, uiT('撤销不影响已发出的请求。'))),
+        editing ? h('div', { className: 'bt-task-row' },
+          button('确认保存', () => write('confirm'), offline || !draft?.trim() || (!agreement.outdated && draft.trim() === agreement.text), 'primary'),
+          button('拒绝修改', () => setDraft(null), draft === null)) :
+          h('div', { className: 'bt-task-row' }, button('修改例外', () => setDraft(agreement.text), false, 'primary'),
+            button('撤销例外', () => write('revoke'), offline, 'danger')));
     }
 
     function TaskDetail({ group, members, bots, id, record, connection, deleted, locate }) {
@@ -13823,9 +13889,8 @@ body[data-ds-dark-theme] .bt-advisor { background:#1b1d22; color:#e4e9f1; border
       const versions = data?.versions || [];
       const diff = React.useMemo(() => versions.length === 2 && !versions.includes(null)
         ? deliveryChanges(...versions) : null, [data]);
-      const button = (label, run, disabled = false) => h('button', { type: 'button',
-        style: { ...S.smallBtn, color: 'var(--bt-text)', background: 'var(--bt-bg-soft)', border: '1px solid var(--bt-border-strong)' },
-        disabled: busy || disabled, onClick: run }, uiT(label));
+      const button = (label, run, disabled = false, intent) => h('button', { type: 'button', className: 'bt-task-action',
+        'data-intent': intent, disabled: busy || disabled, onClick: run }, uiT(label));
       const mutate = async (name, fields) => {
         setBusy(true); setError('');
         try {
@@ -13834,55 +13899,65 @@ body[data-ds-dark-theme] .bt-advisor { background:#1b1d22; color:#e4e9f1; border
         } catch (err) { setError(String(err.message)); }
         finally { await refresh(); setBusy(false); }
       };
-      const verify = button('核对执行记录', () => { setError(''); void refresh(); });
-      const notice = error ? h('div', { role: 'alert' }, error) : null;
-      if (!task || !data) return h('div', { className: 'bt-task-detail' },
-        task ? h('div', null, uiT('任务记录'), ' · ', uiT(TASK_STATUS_LABEL[task.status])) : null,
-        h('div', { role: 'status' }, uiT('实时执行'), ' · ', uiT(offline ? '离线，待核实' : '待核实')),
-        h('small', null, uiT('最后确认'), ' ', task?.confirmedAt ? new Date(task.confirmedAt).toLocaleString() : '—'), notice, verify);
+      const date = at => at ? new Date(at).toLocaleString() : '—';
+      const liveLabel = { starting: '启动中', running: '执行中', idle: '没有执行', queued: '排队中' }[data?.live];
+      const unverified = offline || !liveLabel;
+      const verify = () => { setError(''); void refresh(); };
+      const header = h(React.Fragment, null,
+        task && (group.tasks?.length === 1 || !record || task.title !== record.title) ? h('h3', { raw: true }, task.title) : null,
+        h('div', { className: 'bt-task-row bt-task-state', 'data-unverified': !!unverified },
+          h('div', null, h('div', { className: 'bt-task-row' },
+            task ? h('span', null, uiT('任务记录'), ' · ', uiT(TASK_STATUS_LABEL[task.status])) : null,
+            h('strong', { role: 'status' }, uiT('实时执行'), ' · ', uiT(offline ? '离线，待核实' : liveLabel || '待核实'))),
+          h('small', null, uiT('最后确认'), ' ', date(data ? data.confirmedAt : task?.confirmedAt))),
+          unverified ? button('核对执行记录', verify, false, 'primary') : h('button', { type: 'button', className: 'bt-task-action bt-task-refresh',
+            'aria-label': uiT('核对执行记录'), disabled: busy, onClick: verify },
+            h(MessageActionIcon, { name: 'retry' }), h('span', null, uiT('核对执行记录')))),
+        error ? h('div', { role: 'alert' }, error) : null);
+      if (!task || !data) return h('div', { className: 'bt-task-detail' }, header);
       const name = mid => bots.find(bot => bot.botId === members.find(m => m.membershipId === mid)?.botId)?.name || mid;
-      const liveLabel = { unknown: '待核实', starting: '启动中', running: '执行中', idle: '没有执行', queued: '排队中' };
       const kindLabel = { question: '提问', delivery: '交付', changes: '退回', review: '复查', accepted: '验收通过' };
       const handoff = task.handoff;
       const notes = task.notes || [];
       const pending = notes.filter(n => !n.resolved);
       const resolved = notes.filter(n => n.resolved);
-      const date = at => at ? new Date(at).toLocaleString() : '—';
       const jump = async messageId => {
         setError('');
         try { await locate(id, messageId); }
         catch { setError(uiT('原文已删除或不可用')); }
       };
       const noteRow = n => h('div', { key: n.id, className: 'bt-task-note' },
-        h('div', null, n.text),
-        h('details', null, h('summary', null, uiT('查看旧片段')), h('blockquote', null, n.excerpt),
-          button('定位原文', () => jump(n.deliveryId))),
-        button(n.resolved ? '重新打开' : '确认解决', () => mutate('resolve', { noteId: n.id, resolved: !n.resolved })));
+        h('div', { raw: true }, n.text),
+        n.excerpt ? h('details', null, h('summary', null, uiT('查看旧片段')), h('blockquote', { raw: true }, n.excerpt)) : null,
+        h('div', { className: 'bt-task-row' },
+          button('定位原文', () => jump(n.deliveryId)),
+          button(n.resolved ? '重新打开' : '确认解决', () => mutate('resolve', { noteId: n.id, resolved: !n.resolved }),
+            false, n.resolved ? undefined : 'primary')));
       const handOver = to => mutate('handoff', { assigneeMembershipId: to, attemptId: task.attemptId || null });
       const delivery = versions.at(-1);
       const item = { text: text.trim(), excerpt: excerpt.trim(), deliveryId: task.deliverableMessageId };
       const editable = ['delivered', 'changes_requested'].includes(task.status) && delivery != null;
       const retry = handoff && handoff.state !== 'confirmed' && (handoff.state !== 'waiting' || data.live === 'unknown');
-      return h('div', { className: 'bt-task-detail' },
-        h('strong', null, task.title),
-        h('div', null, uiT('任务记录'), ' · ', uiT(TASK_STATUS_LABEL[task.status])),
-        h('div', { role: 'status' }, uiT('实时执行'), ' · ', uiT(offline ? '离线，待核实' : liveLabel[data.live])),
-        h('small', null, uiT('最后确认'), ' ', date(data.confirmedAt)), verify, notice,
+      const confirmed = handoff?.state === 'confirmed';
+      return h('div', { className: 'bt-task-detail' }, header,
         task.lastError ? h('div', { role: 'alert' }, task.lastError) : null,
-        data.agreement ? h('details', null, h('summary', null, uiT('手动维护约定'), ' · ', uiT('仅本次任务')),
-          h(TaskAgreement, { key: data.agreement.version, task, agreement: data.agreement, button, mutate, offline })) : null,
-        editable ? h('div', null,
-          button('验收此版', () => mutate('accept', { deliveryId: task.deliverableMessageId }), offline), ' ',
+        handoff ? h('div', { className: 'bt-task-handoff' },
+          h('div', { className: 'bt-task-row' },
+            h('strong', { raw: true }, name(handoff.to)),
+            h('span', { className: confirmed ? 'bt-task-ok' : 'bt-task-warning' },
+              uiT(({ failed: '尚未接手', waiting: '等待接手确认', stopping: '等待停止确认', confirmed: '已接手' })[handoff.state]))),
+          !confirmed ? h('div', { className: 'bt-task-warning' }, uiT('当前执行者'), ' · ', uiT('尚未确认')) : null,
+          h('div', { className: handoff.stoppedAt ? '' : 'bt-task-warning' }, h('span', { raw: true }, name(handoff.from)), ' · ',
+            uiT(handoff.stoppedAt ? '原执行已停止' : '原执行待核实')),
+          h('small', null, uiT('上次进度'), ' · ', date(handoff.progressAt)), h('div', { raw: true }, handoff.progress),
+          retry && task.status === 'in_progress' ? button('重试交接', () => handOver(handoff.to), offline, 'primary') : null) : null,
+        editable ? h('div', { className: 'bt-task-row' },
+          button('验收此版', () => mutate('accept', { deliveryId: task.deliverableMessageId }), offline),
           task.status === 'delivered'
             ? button('退回此版', () => mutate('request_changes', { deliveryId: task.deliverableMessageId }), offline)
             : button('发起修改', () => mutate('revise', { deliveryId: task.deliverableMessageId }), offline)) : null,
-        handoff ? h('div', { className: 'bt-task-note' },
-          h('strong', null, name(handoff.from), ' → ', name(handoff.to)),
-          h('div', null, uiT('上次进度'), ' · ', date(handoff.progressAt)), h('div', null, handoff.progress),
-          h('div', null, uiT(handoff.stoppedAt ? '原执行已停止' : '原执行待核实')),
-          h('div', null, uiT(({ failed: '尚未接手', waiting: '等待接手确认', stopping: '等待停止确认', confirmed: '已接手' })[handoff.state])),
-          h('div', null, uiT('当前执行者'), ' · ', handoff.state === 'confirmed' ? name(handoff.to) : uiT('尚未确认')),
-          retry && task.status === 'in_progress' ? button('重试交接', () => handOver(handoff.to), offline) : null) : null,
+        data.agreement ? h('details', null, h('summary', null, uiT('任务约定'), ' ', h('small', null, uiT('仅本次任务'))),
+          h(TaskAgreement, { key: data.agreement.version, task, agreement: data.agreement, button, mutate, offline })) : null,
         task.status === 'in_progress' && (!handoff || handoff.state === 'confirmed') ? h('details', null,
           h('summary', null, uiT('交接任务')), h('select', { value: target, 'aria-label': uiT('接手者'), onChange: e => setTarget(e.target.value) },
             h('option', { value: '' }, uiT('接手者')), members.filter(m => m.membershipId !== task.assigneeMembershipId)
@@ -13891,10 +13966,15 @@ body[data-ds-dark-theme] .bt-advisor { background:#1b1d22; color:#e4e9f1; border
         h('details', { open: true }, h('summary', null, uiT('任务时间线')),
           h('div', { className: 'bt-task-events' }, data.entries.map((e, i) => h('button', {
             type: 'button', key: i, onClick: () => jump(e.messageId), title: date(e.at) },
-            h('time', null, formatTime(e.at)), ' ', uiT(kindLabel[e.kind]), e.version ? ' v' + e.version : '')))),
+            h('time', null, formatTime(e.at)),
+            h('span', null, uiT(kindLabel[e.kind]), e.version ? ' v' + e.version : ''),
+            h('span', { className: 'bt-task-jump' }, uiT('定位原文'), h('kbd', { 'aria-hidden': true }, 'Enter')))))),
         diff != null ? h('details', { open: true }, h('summary', null, uiT('最近两版变化')),
-          h('pre', null, diff || uiT('无变化'))) : null,
-        notes.length ? h('div', null, h('strong', null, uiT('未解决'), ' · ', pending.length), pending.map(noteRow),
+          h('pre', { className: 'bt-task-diff' }, diff ? diff.split('\n').map((line, i, lines) =>
+            h('span', { key: i, raw: true, className: line.startsWith('+') ? 'bt-task-add' : 'bt-task-remove' },
+              line, i < lines.length - 1 ? '\n' : '')) : uiT('无变化'))) : null,
+        notes.length ? h('div', { className: 'bt-task-notes' },
+          h('strong', { className: pending.length ? 'bt-task-warning' : '' }, uiT('未解决'), ' · ', pending.length), pending.map(noteRow),
           resolved.length ? h('details', null, h('summary', null, uiT('已解决'), ' · ', resolved.length), resolved.map(noteRow)) : null) : null,
         delivery != null ? h('details', null, h('summary', null, uiT('最近交付'), ' v', data.entries.filter(e => e.kind === 'delivery').length),
           h('pre', { onMouseUp: e => {

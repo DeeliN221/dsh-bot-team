@@ -570,7 +570,9 @@ test('a reconnected queue stays unverified across panel remounts until a new exe
   assert.equal(text(walk(tree).find(n => n.type === 'pre')), '− old\n+ new');
   live = 'running';
   walk(tree).find(n => n.type === 'button' && text(n) === '核对执行记录').props.onClick();
-  assert.match(text(await panel()), /实时执行 · 执行中/);
+  const running = await panel();
+  assert.match(text(running), /实时执行 · 执行中/);
+  assert.ok(walk(running).some(n => n.type === 'button' && n.props['aria-label'] === '核对执行记录'));
   assert.deepEqual(requests, Array(4).fill('task.inspect'));
   client.unmount();
 });
