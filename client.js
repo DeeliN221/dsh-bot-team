@@ -2580,9 +2580,6 @@ window.__ModuleLoader__.load({
     //     to select the page's own main panel.
     // Nothing here writes Host state, and the sidebar never reads page state.
     const TEAM_INDEX_REFRESH_MS = 30000;
-    // Same breakpoint the layout frame uses to present the column as a drawer
-    // (SIDEBAR_DRAWER_BREAKPOINT). Below it, the list covers the chat it opens.
-    const TEAM_DRAWER_BREAKPOINT = 768;
 
     function createTeamLink() {
       let index = null;
@@ -8786,7 +8783,7 @@ body[data-ds-dark-theme] .bt-advisor { background:#1b1d22; color:#e4e9f1; border
       return { entries, messages: messages.filter(m => m.text.trim()).sort((a, b) => a.seq - b.seq) };
     }
 
-    function AdvisorHistory({ workspaceId, onClose, onOpen }) {
+    function AdvisorHistory({ workspaceId, onClose }) {
       const dialog = React.useRef(null);
       const request = React.useRef(null);
       const [query, setQuery] = React.useState('');
@@ -8855,7 +8852,7 @@ body[data-ds-dark-theme] .bt-advisor { background:#1b1d22; color:#e4e9f1; border
         if (!list()?.some(row => row.id === id && !row.archived)) return;
         try {
           await appCtx.uiWorkspace.openSession(id);
-          onOpen();
+          onClose();
         } catch { setError(true); }
       };
       const search = query.trim().toLowerCase();
@@ -8969,30 +8966,13 @@ body[data-ds-dark-theme] .bt-advisor { background:#1b1d22; color:#e4e9f1; border
         // same preference; a collapse must not navigate anywhere.
         teamLink.send({ kind: 'action', action: { type: 'sectionCollapsed', key, collapsed: value } });
       };
-      // On a phone the column is an overlay drawer: the chat (or dialog) the
-      // click just opened sits behind it, so fold the drawer like the shell's
-      // own controls do. Desktop columns keep their width.
-      const closeNarrowDrawer = () => {
-        try {
-          if (typeof window === 'undefined' || !(window.innerWidth < TEAM_DRAWER_BREAKPOINT)) return;
-          // Windows chrome keeps a rail instead of a drawer; folding there is a surprise.
-          if (typeof document !== 'undefined' && document.documentElement
-            && typeof document.documentElement.hasAttribute === 'function'
-            && document.documentElement.hasAttribute('data-windows-titlebar')) return;
-          const layout = appCtx && appCtx.layout;
-          if (layout && typeof layout.toggleSidebar === 'function') layout.toggleSidebar();
-        } catch {
-          /* the shell owns its geometry */
-        }
-      };
+      // Selecting a panel closes the host's narrow drawer. Toggling it here would reopen it.
       const openChat = (intent) => {
         setLocalActive(intent.groupId || null);
         teamLink.open(intent);
-        closeNarrowDrawer();
       };
       const dialog = (value) => {
         teamLink.open({ kind: 'action', action: { type: 'dialog', dialog: value } });
-        closeNarrowDrawer();
       };
 
       const botTooltip = (entry) => {
@@ -9252,7 +9232,7 @@ body[data-ds-dark-theme] .bt-advisor { background:#1b1d22; color:#e4e9f1; border
               h('span', { className: 'btn-team-name' }, uiT('历史会话')),
               h('span', { className: 'btn-team-time' }, uiT('仅自己可见'))) : null,
             hub && historyOpen ? h(AdvisorHistory, { key: hub.groupId, workspaceId: hub.advisorWorkspaceId,
-              onClose: () => setHistoryOpen(false), onOpen: () => { setHistoryOpen(false); closeNarrowDrawer(); } }) : null,
+              onClose: () => setHistoryOpen(false) }) : null,
             h(
               'button',
               {

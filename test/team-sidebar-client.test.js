@@ -253,16 +253,24 @@ test('a bot without a single chat asks the host to create one first', async () =
   assert.deepEqual(shell.selects, [PAGE]);
 });
 
-test('a phone drawer folds after the click so the chat it opened is visible', () => {
+test('opening a chat or settings leaves the phone drawer closed by panel selection', () => {
   const shell = hostShell();
   const client = loadClient({ localStorage: memory(), window: { innerWidth: 390 } });
-  boot(client, shell);
-  let toggles = 0;
-  shell.ctx.layout.toggleSidebar = () => { toggles += 1; };
-  const tree = client.render(client.TeamsSidebarSection, { wide: true });
-  byName(tree, BOT.name).props.onClick();
-  assert.deepEqual(shell.selects, [PAGE]);
-  assert.equal(toggles, 1, 'the overlay gets out of the way');
+  const hub = groupChat({ groupId: 'hub', title: '顾问组', advisorWorkspaceId: 'root' });
+  boot(client, shell, { groups: [directChat(BOT), hub] });
+  let expanded = true;
+  shell.ctx.layout.selectPanel = id => { shell.selects.push(id); expanded = false; };
+  shell.ctx.layout.toggleSidebar = () => { expanded = !expanded; };
+  const initial = client.render(client.TeamsSidebarSection, { wide: true });
+  walk(initial).find(n => n.type === 'button' && text(n).startsWith('单聊')).props.onClick();
+  assert.equal(expanded, true);
+  const tree = client.remount(client.TeamsSidebarSection, { wide: true });
+  for (const name of [hub.title, BOT.name, 'Bot Team 设置']) {
+    expanded = true;
+    byName(tree, name).props.onClick();
+    assert.equal(expanded, false, name);
+  }
+  assert.deepEqual(shell.selects, [PAGE, PAGE, PAGE]);
 });
 
 test('a desktop column keeps its width on the same click', () => {
