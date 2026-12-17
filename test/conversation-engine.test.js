@@ -116,6 +116,23 @@ function fixture(t, options = {}) {
   return f;
 }
 
+test('unmentioned group messages are stored silently and included when the member is later mentioned', async t => {
+  const f = fixture(t);
+  const unmentioned = f.post({ mentions: [], text: 'UNMENTIONED_CONTEXT' });
+  assert.deepEqual(unmentioned.accepted, []);
+  assert.equal(f.repo.getMessage(unmentioned.message.messageId).text, 'UNMENTIONED_CONTEXT');
+  assert.equal(f.submissions.length, 0);
+  assert.equal(f.engine.queuedCount('group'), 0);
+
+  const response = f.post({ mentions: ['member'], text: 'CURRENT_REQUEST' });
+  await f.flush();
+  assert.deepEqual(response.accepted, ['member']);
+  assert.equal(f.submissions.length, 1);
+  const prompt = f.submissions[0].input.content[0].text;
+  assert.match(prompt, /UNMENTIONED_CONTEXT/);
+  assert.match(prompt, /CURRENT_REQUEST/);
+});
+
 test('new session uses the conversation floor and never writes the pre-ensure member back', async t => {
   const f = fixture(t); const old = f.repo.getMember('member'); old.lastSeenSeq = 100;
   const posted = f.post(); const job = f.currentJob(); await f.flush();

@@ -30,7 +30,6 @@ import { DiscussionRunner } from './discussion-runner.js';
 import { isDiscussionActive } from './discussion-flow.js';
 import { LastRequestMetrics } from './message-metrics.js';
 import { currentConversationId, conversationFloor, conversationIdOf, isCurrentMemberSession } from './conversations.js';
-import { readGroupSettings } from './group-settings.js';
 
 const sameConversation = (left, right) => (left ?? null) === (right ?? null);
 const executionSeq = (value) => Number.isSafeInteger(value) && value >= 0;
@@ -659,11 +658,9 @@ export class Engine {
   }
 
   /**
-   * Members one human message dispatches to. Explicit @mentions always win and
-   * behave exactly as before. When the message carries no mention at all, the
-   * group's `replyAllWithoutMention` mode (default ON since 2026-11-30) addresses
-   * every enabled bot member; a group can switch it off to keep the historical
-   * "an unmentioned message dispatches to nobody" behavior.
+   * Only explicitly mentioned members receive a group message. Unmentioned
+   * human messages remain in the shared timeline and can enter a bot's context
+   * the next time that member is mentioned.
    */
   dispatchTargets(groupId, mentions) {
     const targets = [];
@@ -672,13 +669,6 @@ export class Engine {
       if (!member || member.groupId !== groupId || member.enabled === false) continue;
       if (!this.repo.getBot(member.botId)) continue;
       if (!targets.some((candidate) => candidate.membershipId === member.membershipId)) targets.push(member);
-    }
-    if (targets.length === 0 && mentions.length === 0 && readGroupSettings(this.repo, groupId).replyAllWithoutMention) {
-      for (const member of this.repo.membersOf(groupId)) {
-        if (member.enabled === false) continue;
-        if (!this.repo.getBot(member.botId)) continue;
-        targets.push(member);
-      }
     }
     return targets;
   }

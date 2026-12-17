@@ -4327,7 +4327,12 @@ window.__ModuleLoader__.load({
         top: 38,
         right: 0,
         zIndex: 42,
-        minWidth: 178,
+        width: 204,
+        maxWidth: 'calc(100vw - 16px)',
+        maxHeight: 'calc(100vh - 112px)',
+        boxSizing: 'border-box',
+        overflowY: 'auto',
+        overscrollBehavior: 'contain',
         padding: 5,
         borderRadius: 10,
         border: '1px solid var(--bt-border)',
@@ -4338,8 +4343,13 @@ window.__ModuleLoader__.load({
         display: 'flex',
         alignItems: 'center',
         width: '100%',
+        minWidth: 0,
+        boxSizing: 'border-box',
         height: 32,
         padding: '0 10px',
+        overflow: 'hidden',
+        textOverflow: 'ellipsis',
+        whiteSpace: 'nowrap',
         border: 0,
         borderRadius: 7,
         background: 'transparent',
@@ -5665,30 +5675,34 @@ button.bt-discussion-tip:hover .bt-discussion-tip-text { color: var(--bt-text-2)
   .bt-root .bt-sidebar { transition: none !important; }
 }
 
-/* ── WeChat-style chat on phones (≤760px) ───────────────────────────────
+/* ── WeChat-style chat on phones (≤767px) ───────────────────────────────
    The brief is WeChat: one continuous ground, bubbles with tails, a
    centered header, and a single-row composer. Desktop keeps its layout. */
 .bt-root .bt-header-avatar { display: flex; }
 .bt-root .bt-back-btn { display: none; }
 .bt-root .bt-chat-count { flex: none; color: var(--bt-text-2); font-size: 14px; }
 
-@media (max-width: 760px) {
+@media (max-width: 767px) {
   .bt-root.bt-page,
   .bt-chat-view { background: light-dark(#ededed, #111111) !important; }
 
-  /* The shell reserves a 48px strip above plugin pages for its sidebar
-     opener. Paint that strip with the chat ground so the page reads as one
-     surface; the content below keeps its original offset. */
+  /* The shell offsets narrow plugin pages by 48px. Keep that offset on
+     native and fallback hosts; the current Web drawer uses the strip for the
+     chat header below. */
   .bt-chat-view {
     margin-top: -48px !important;
     height: calc(100% + 48px) !important;
     padding-top: 48px !important;
     box-sizing: border-box !important;
   }
+  html:not([data-platform]) [data-sidebar-drawer] [data-global-panel] .bt-chat-view {
+    padding-top: 0 !important;
+  }
 
   /* header */
   .bt-root .bt-chat-header {
     position: relative !important;
+    z-index: 14 !important;
     align-items: center !important;
     justify-content: center !important;
     min-height: 48px !important;
@@ -5713,6 +5727,9 @@ button.bt-discussion-tip:hover .bt-discussion-tip-text { color: var(--bt-text-2)
     background: transparent !important;
     color: light-dark(#111111, #ededed) !important;
     cursor: pointer;
+  }
+  html:not([data-platform]) [data-sidebar-drawer] [data-global-panel] .bt-root .bt-back-btn {
+    display: none !important;
   }
   .bt-root .bt-chat-head-main {
     position: absolute !important;
@@ -13915,6 +13932,15 @@ body[data-ds-dark-theme] .bt-advisor { background:#1b1d22; color:#e4e9f1; border
       const closeExecution = React.useCallback(() => setExecutionTarget(null), []);
       const headerMenu = useChatMenu();
       const [helpOpen, setHelpOpen] = React.useState(false);
+      React.useEffect(() => {
+        if (!headerMenu.open || typeof document === 'undefined') return undefined;
+        const closeMenuForSidebarOpener = event => {
+          const target = event.target;
+          if (target && typeof target.closest === 'function' && target.closest('[data-sidebar-opener]')) headerMenu.close();
+        };
+        document.addEventListener('click', closeMenuForSidebarOpener, true);
+        return () => document.removeEventListener('click', closeMenuForSidebarOpener, true);
+      }, [headerMenu.open]);
       // Log viewing stays read-only and independent of native main-panel navigation.
       const openBotHistory = (sessionId, onError, groupId = state.activeGroupId, botNameSnapshot) => {
         if (!sessionId || !groupId) {

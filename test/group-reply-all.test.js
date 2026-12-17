@@ -32,29 +32,26 @@ function engine(settings) {
 
 const ids = targets => targets.map(member => member.membershipId).sort();
 
-test('default group settings answer everyone: an unmentioned message reaches every enabled bot', () => {
-  assert.equal(DEFAULT_GROUP_SETTINGS.replyAllWithoutMention, true);
-  assert.deepEqual(ids(engine().dispatchTargets('group', [])), ['m-a', 'm-b']);
+test('a group message without an explicit mention is silent by default', () => {
+  assert.equal(DEFAULT_GROUP_SETTINGS.replyAllWithoutMention, false);
+  assert.deepEqual(engine().dispatchTargets('group', []), []);
 });
 
-test('a missing settings record falls back to the default (全员应答) instead of the legacy silence', () => {
-  assert.deepEqual(normalizeGroupSettings(undefined), { replyAllWithoutMention: true });
-  assert.deepEqual(readGroupSettings({ getMeta: () => undefined }, 'group'), { replyAllWithoutMention: true });
+test('a missing settings record falls back to the silent default', () => {
+  assert.deepEqual(normalizeGroupSettings(undefined), { replyAllWithoutMention: false });
+  assert.deepEqual(readGroupSettings({ getMeta: () => undefined }, 'group'), { replyAllWithoutMention: false });
 });
 
-test('an explicit mention still wins and never fans out to the rest', () => {
+test('legacy true settings do not dispatch unmentioned messages', () => {
+  assert.deepEqual(normalizeGroupSettings({ replyAllWithoutMention: true }), { replyAllWithoutMention: true });
+  assert.deepEqual(engine({ replyAllWithoutMention: true }).dispatchTargets('group', []), []);
+});
+
+test('an explicit mention targets only that member', () => {
   assert.deepEqual(ids(engine().dispatchTargets('group', ['m-a'])), ['m-a']);
 });
 
-test('a group that switches the mode off keeps the historical silence', () => {
-  assert.deepEqual(engine({ replyAllWithoutMention: false }).dispatchTargets('group', []), []);
-});
-
-test('disabled members and members without a bot are never addressed by the fan-out', () => {
-  assert.deepEqual(ids(engine().dispatchTargets('group', [])), ['m-a', 'm-b']);
-});
-
-test('mentions of disabled, botless or foreign members dispatch to nobody (and never fan out)', () => {
+test('disabled members, missing bots and foreign members are never dispatched', () => {
   assert.deepEqual(engine().dispatchTargets('group', ['m-off']), []);
   assert.deepEqual(engine().dispatchTargets('group', ['m-orphan']), []);
   assert.deepEqual(engine().dispatchTargets('group', ['m-other']), []);

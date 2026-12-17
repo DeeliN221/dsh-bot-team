@@ -1260,7 +1260,7 @@ export class BotTeamService {
     return { chatDisplaySettings: next };
   }
 
-  /** Per-group chat behavior preferences (`group-settings:<groupId>`). */
+  /** Backward-compatible group settings; message dispatch depends on explicit mentions. */
   getGroupSettings(groupId) {
     return readGroupSettings(this.repo, groupId);
   }

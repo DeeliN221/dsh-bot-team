@@ -1,22 +1,18 @@
 /**
- * Per-group chat behavior preferences, one meta record per group.
+ * Backward-compatible per-group settings, one meta record per group.
  *
  * A meta key (instead of fields on the group record) keeps existing group
  * records byte-identical: no startup migration writes, no unknown field for
- * other group consumers, and a missing record simply means "defaults". Meta is
- * loaded into memory once, so the engine can read the current value on every
- * dispatch without awaiting I/O.
+ * other group consumers, and a missing record simply means "defaults". The
+ * legacy replyAllWithoutMention field remains available to existing API clients,
+ * but group dispatch now requires explicit mentions.
  *
  * `group-settings:<groupId>` → { replyAllWithoutMention: boolean }
  */
 export const GROUP_SETTINGS_KEY_PREFIX = 'group-settings:';
 
-/**
- * Default is "every enabled bot answers a message that mentions nobody"
- * (2026-11-30 user decision: 不 @ 也要全员应答). A group can still turn the switch
- * off explicitly through `updateGroupSettings`; the record is then authoritative.
- */
-export const DEFAULT_GROUP_SETTINGS = Object.freeze({ replyAllWithoutMention: true });
+/** New groups keep the legacy switch off; dispatch requires explicit mentions. */
+export const DEFAULT_GROUP_SETTINGS = Object.freeze({ replyAllWithoutMention: false });
 
 const SETTING_KEYS = Object.keys(DEFAULT_GROUP_SETTINGS);
 
