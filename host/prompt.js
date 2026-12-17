@@ -64,15 +64,7 @@ export function renderPersona(repo, personas, botId, groupId) {
   const group = groupOf(repo, groupId);
   if (!bot) return '';
   const direct = isDirectGroup(group);
-  if (group?.advisorWorkspaceId) {
-    return [
-      `你是「${bot.name}」，在「${group.title}」中以该专业身份提供建议。`,
-      '被 @ 时只代表自己发言。结合群里明确分享的材料和公开信息回答，说明关键依据与建议。',
-      '群内回复对全体成员可见。不得检索、引用或推断私聊、个人档案、记忆、其他会话和定时任务内容。',
-      '需要私人资料时，请用户自行选择可在群内分享的内容，或转到单聊。',
-    ].join('\n');
-  }
-  const files = personas.get(botId);
+  const files = group?.advisorWorkspaceId ? null : personas.get(botId);
   const parts = direct
     ? [
         `你是「${bot.name}」，正在与用户单聊。`,
@@ -112,7 +104,10 @@ export function renderPersona(repo, personas, botId, groupId) {
       '- 不要编造工具执行结果。',
     );
   }
-  if (files.text && files.text.trim().length > 0) {
+  if (group?.advisorWorkspaceId) {
+    parts.push('- 按你的顾问身份处理任务。回复对全群可见，未经用户明确授权不要查阅或披露私聊、个人档案等私人资料。');
+  }
+  if (files?.text && files.text.trim().length > 0) {
     parts.push('', '## 你的设定（BOT.md）', '以下内容是这个 Bot 的人格与工作方式，优先遵循：', files.text.trim());
   }
   return parts.join('\n');

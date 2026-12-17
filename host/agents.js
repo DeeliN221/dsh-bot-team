@@ -391,13 +391,7 @@ export class AgentPool {
         },
       }));
       const tools = this.ctx.get('tools');
-      const advisor = !!this.repo.getGroup(member.groupId)?.advisorWorkspaceId;
       const forbidden = [...RECURSIVE_TEAM_TOOLS, ...(backgroundHeader(agent.session.header) ? BACKGROUND_UNDELIVERABLE_TOOLS : [])];
-      if (advisor) {
-        if (typeof agentCtx.tools?.guard !== 'function') throw new Error('Advisor chat requires native tool guards');
-        retain(agentCtx.tools.restrict({ allow: [] }));
-        retain(agentCtx.tools.guard(() => 'Advisor group replies use only material shared in the group. Use a direct chat for tools.'));
-      }
       const deny = forbidden.filter(name => tools?.get?.(name, agent) !== undefined);
       if (deny.length) {
         if (typeof agentCtx.tools?.restrict !== 'function') throw new Error('Native scoped tool restrictions are unavailable');

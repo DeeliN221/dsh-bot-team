@@ -73,12 +73,20 @@ async function fixture(t) {
   return { service, root, project, group, bot, ctx, config, domain, storage, records, frames };
 }
 
-test('an advisor group keeps an independent directory and never loads a direct persona', async t => {
+test('an advisor group can start in a validated project directory', async t => {
+  const { service, project, ctx } = await fixture(t);
+  ctx.get = key => key === 'workspaceRegistry' ? { get: id => ({ id }) } : undefined;
+  const group = await service.createGroup({ title: 'Advisors', advisorWorkspaceId: 'demo', workspaceCwd: project });
+  assert.equal(group.projectWorkspaceCwd, project);
+  assert.equal(group.workspaceCwd, project);
+});
+
+test('an advisor group can switch projects without loading a direct persona or changing history', async t => {
   const { service, project, bot, group, domain, ctx } = await fixture(t);
   ctx.get = key => key === 'workspaceRegistry' ? { get: id => id === 'demo' ? { id } : undefined } : undefined;
   const create = { title: 'Advisors', advisorWorkspaceId: 'demo' };
   await assert.rejects(service.createGroup({ ...create, advisorWorkspaceId: 'missing' }), { code: 'not-found' });
-  await assert.rejects(service.createGroup({ ...create, workspaceCwd: project }), { code: 'invalid-input' });
+  await assert.rejects(service.createGroup({ ...create, workspaceCwd: 'relative' }), { code: 'invalid-input' });
   await assert.rejects(service.createGroup({ ...create, advisorWorkspaceId: 'bad/id' }), { code: 'invalid-input' });
   const results = await Promise.allSettled([service.createGroup(create), service.createGroup(create)]);
   assert.deepEqual(results.map(r => r.status).sort(), ['fulfilled', 'rejected']);
@@ -87,8 +95,14 @@ test('an advisor group keeps an independent directory and never loads a direct p
   const text = renderPersona(service.repo, { get: () => assert.fail('private persona read') }, bot.botId, groupId);
   assert.match(text, /Project Bot/);
   assert.match(text, /私聊/);
-  await assert.rejects(service.dispatch('group.workspace.set', { groupId, workspaceCwd: project }), { code: 'invalid-input' });
-  await assert.rejects(service.updateGroup({ groupId, workspaceCwd: project }), { code: 'invalid-input' });
+  assert.match(text, /文件读写.*命令执行/);
+  const original = service.repo.getGroup(groupId);
+  assert.equal(original.projectWorkspaceCwd, '');
+  const selected = await service.dispatch('group.workspace.set', { groupId, workspaceCwd: project });
+  assert.equal(selected.projectWorkspaceCwd, project);
+  assert.ok(renderGroupContext(service.repo, bot.botId, groupId).includes(project));
+  const reset = await service.updateGroup({ groupId, workspaceCwd: '' });
+  assert.equal(reset.workspaceCwd, original.workspaceCwd);
   const updated = await service.updateGroup({ groupId, title: 'Team', avatar: null });
   assert.equal(updated.title, 'Team');
   const navigation = await service.handleBootstrap(new Request('http://localhost/api/bot-team.bootstrap?view=navigation'));

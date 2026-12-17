@@ -107,6 +107,20 @@ test('the composer exposes a DSH-style grouped + command menu and keeps direct-c
   assert.ok(walk(direct).find((node) => node.type === 'button' && node.props['aria-label'] === '添加文件或执行指令'));
 });
 
+test('advisor groups expose the project, attachment and skill actions and workspace setting', () => {
+  const client = loadClient();
+  const group = { ...composerProps().group, advisorWorkspaceId: 'root', workspaceCwd: '/project' };
+  const props = composerProps({ group });
+  const tree = client.render(client.Composer, props);
+  walk(tree).find(node => node.props['aria-label'] === '添加文件或执行指令').props.onClick();
+  const items = walk(client.render(client.Composer, props)).filter(node => node.props.role === 'menuitem');
+  for (const label of ['上传本地文件', '引入项目', '插入 /技能名']) {
+    assert.ok(items.some(item => text(item).includes(label) && !item.props.disabled), label);
+  }
+  const form = loadClient().GroupFormDialog({ group, folders: [], onSaved: noop, onClose: noop });
+  assert.ok(walk(form).some(node => node.type === 'input' && node.props.value === '/project'));
+});
+
 test('typing / fetches and opens the user-invocable skill picker', async () => {
   const calls = [];
   const client = loadClient({

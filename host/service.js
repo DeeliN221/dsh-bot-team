@@ -2185,8 +2185,8 @@ export class BotTeamService {
     // Only a fresh group can opt in. Existing conversations may already contain private instructions.
     const advisorWorkspaceId = input.advisorWorkspaceId;
     if (advisorWorkspaceId !== undefined) {
-      if (typeof advisorWorkspaceId !== 'string' || !/^[a-zA-Z0-9_-]{1,128}$/.test(advisorWorkspaceId) || input.workspaceCwd) {
-        throw new ServiceError('invalid-input', '顾问群需要工作区 ID，并使用独立的群目录');
+      if (typeof advisorWorkspaceId !== 'string' || !/^[a-zA-Z0-9_-]{1,128}$/.test(advisorWorkspaceId)) {
+        throw new ServiceError('invalid-input', '顾问群需要有效的工作区 ID');
       }
       if (!this.ctx.get('workspaceRegistry')?.get(advisorWorkspaceId)) throw new ServiceError('not-found', '顾问工作区不存在');
       if (this.creatingAdvisor || this.groupChats().some(group => group.advisorWorkspaceId)) throw new ServiceError('conflict', '已有顾问群');
@@ -2237,7 +2237,6 @@ export class BotTeamService {
     const groupId = String(input.groupId || '');
     const current = this.repo.getGroup(groupId);
     if (!current) throw new ServiceError('not-found', '群不存在');
-    if (current.advisorWorkspaceId && input.workspaceCwd) throw new ServiceError('invalid-input', '顾问群使用独立的群目录');
     const commit = async (workspace = {}) => {
       let folder;
       if (input.folderId !== undefined) {

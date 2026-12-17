@@ -11796,7 +11796,7 @@ body[data-ds-dark-theme] .bt-advisor { background:#1b1d22; color:#e4e9f1; border
         icon: 'file',
         run: chooseFiles,
       });
-      if (!group?.advisorWorkspaceId) addMenuAction('添加', {
+      addMenuAction('添加', {
         key: 'folder',
         label: '文件夹',
         alias: 'folder',
@@ -11805,7 +11805,7 @@ body[data-ds-dark-theme] .bt-advisor { background:#1b1d22; color:#e4e9f1; border
         disabled: workspaceLocked || sending || workspaceSaving,
         run: () => setProjectDialogOpen(true),
       });
-      if (!group?.advisorWorkspaceId) addMenuAction('添加', {
+      addMenuAction('添加', {
         key: 'skill',
         label: '技能',
         alias: 'skill',
@@ -12510,7 +12510,7 @@ body[data-ds-dark-theme] .bt-advisor { background:#1b1d22; color:#e4e9f1; border
         setBusy(true);
         setError('');
         try {
-          const payload = { title, topic, avatar, folderId: folder || null, ...(!group?.advisorWorkspaceId && { workspaceCwd }) };
+          const payload = { title, topic, avatar, folderId: folder || null, workspaceCwd };
           const result = group
             ? await api.action('group.update', { groupId: group.groupId, ...payload })
             : await api.action('group.create', payload);
@@ -12614,7 +12614,7 @@ body[data-ds-dark-theme] .bt-advisor { background:#1b1d22; color:#e4e9f1; border
           ),
         ),
         h(Field, { label: '话题（可选）' }, h('textarea', { style: { ...S.input, minHeight: 70 }, value: topic, onChange: (event) => setTopic(event.target.value), placeholder: '这个群要讨论什么' })),
-        !group?.advisorWorkspaceId && h(
+        h(
           Field,
           {
             label: '工作目录（可选，绝对路径）',
