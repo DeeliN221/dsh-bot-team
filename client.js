@@ -352,15 +352,7 @@ window.__ModuleLoader__.load({
 
     const api = {
       bootstrap: (signal) => request(ROUTES.bootstrap, { method: 'GET', signal }),
-      async sidebar() {
-        const controller = new AbortController();
-        const timer = setTimeout(() => controller.abort(), 10000);
-        try {
-          return await request(`${ROUTES.bootstrap}?view=sidebar`, { method: 'GET', signal: controller.signal });
-        } finally {
-          clearTimeout(timer);
-        }
-      },
+      sidebar: (signal) => request(`${ROUTES.bootstrap}?view=sidebar`, { method: 'GET', signal }),
       navigation: (signal) => request(`${ROUTES.bootstrap}?view=navigation`, { method: 'GET', signal }),
       updateInfo: (signal) => request(ROUTES.update, { method: 'GET', signal }),
       checkUpdate: (signal) => request(ROUTES.update, { method: 'POST', signal }),
@@ -2585,8 +2577,10 @@ window.__ModuleLoader__.load({
 
     function createTeamLink() {
       let index = null;
+      let advisorWorkspacePath = null;
       let publishedAt = 0;
       let pendingSidebar = null;
+      let sidebarDisposed = false;
       let sectionAlive = 0;
       // Which half owns the list chrome. `null` follows the region: the sidebar
       // when its tab is mounted, the page otherwise. The footer's explicit
@@ -2702,20 +2696,42 @@ window.__ModuleLoader__.load({
         // Owned by the plugin, not a tab mount. A late response must never
         // replace a newer list published by the page or its event stream.
         loadSidebar() {
-          if (pendingSidebar) return pendingSidebar;
+          if (sidebarDisposed) return Promise.resolve();
+          if (pendingSidebar) return pendingSidebar.promise;
           const previous = index;
-          pendingSidebar = api.sidebar().then(data => {
+          const controller = new AbortController();
+          const timer = setTimeout(() => controller.abort(), 10000);
+          const stop = () => { clearTimeout(timer); controller.abort(); };
+          const promise = api.sidebar(controller.signal).then(data => {
+            if (controller.signal.aborted) return;
             if (![data.bots, data.groups, data.folders].every(Array.isArray)) throw new Error('Invalid sidebar index');
             if (index === previous) this.publish(data);
             return data;
-          }).finally(() => { pendingSidebar = null; });
-          return pendingSidebar;
+          }).finally(() => {
+            clearTimeout(timer);
+            if (pendingSidebar?.promise === promise) pendingSidebar = null;
+          });
+          pendingSidebar = { promise, stop };
+          return promise;
+        },
+        startSidebar() { sidebarDisposed = false; },
+        stopSidebar() {
+          sidebarDisposed = true;
+          pendingSidebar?.stop();
+          pendingSidebar = null;
         },
         refreshSidebar() {
-          if (index && (pageSinks.size || Date.now() - publishedAt < 5000)) return Promise.resolve();
+          if (index && (pageSinks.size || Date.now() - publishedAt < TEAM_INDEX_REFRESH_MS)) return Promise.resolve();
           return this.loadSidebar();
         },
         publish(source) {
+          const configured = source?.config != null && Object.prototype.hasOwnProperty.call(source.config, 'advisorWorkspacePath');
+          const carried = source != null && Object.prototype.hasOwnProperty.call(source, 'advisorWorkspacePath');
+          if (configured || carried) {
+            const value = configured ? source.config.advisorWorkspacePath : source.advisorWorkspacePath;
+            const path = typeof value === 'string' ? value.trim() : '';
+            advisorWorkspacePath = path.length > 0 ? path : null;
+          }
           publishedAt = Date.now();
           index = {
             bots: Array.isArray(source && source.bots) ? source.bots : [],
@@ -2723,10 +2739,14 @@ window.__ModuleLoader__.load({
             folders: Array.isArray(source && source.folders) ? source.folders : [],
             activeGroupId: source && typeof source.activeGroupId === 'string' ? source.activeGroupId : null,
           };
+          if (advisorWorkspacePath) index.advisorWorkspacePath = advisorWorkspacePath;
           emit(indexListeners);
         },
         getIndex() {
           return index;
+        },
+        getAdvisorWorkspacePath() {
+          return advisorWorkspacePath || null;
         },
         subscribeIndex(listener) {
           indexListeners.add(listener);
@@ -8731,13 +8751,67 @@ body[data-ds-dark-theme] .bt-advisor { background:#1b1d22; color:#e4e9f1; border
       );
     }
 
+    // Normalize an absolute directory path for prefix checks without touching the filesystem.
+    function advisorPath(value) {
+      if (typeof value !== 'string' || value.length === 0) return null;
+      if (value.startsWith('\\') && !value.startsWith('\\\\')) return null;
+      const source = value.replace(/\\/g, '/');
+      let prefix = null;
+      let rest = '';
+      const drive = /^([A-Za-z]):\//.exec(source);
+      if (drive) {
+        prefix = drive[1].toLowerCase() + ':';
+        rest = source.slice(2);
+      } else if (source.startsWith('//')) {
+        prefix = '//';
+        rest = source.slice(2);
+      } else if (source.startsWith('/')) {
+        prefix = '/';
+        rest = source.slice(1);
+      } else {
+        return null;
+      }
+      const parts = [];
+      for (const segment of rest.split('/')) {
+        if (!segment || segment === '.') continue;
+        if (segment === '..') {
+          parts.pop();
+          continue;
+        }
+        parts.push(segment);
+      }
+      const body = parts.join('/');
+      const normalized = prefix === '/'
+        ? `/${body}`
+        : prefix === '//'
+          ? `//${body}`
+          : `${prefix}/${body}`;
+      return prefix === '//' || prefix.length > 1 ? normalized.toLowerCase() : normalized;
+    }
+
+    function advisorWithin(root, value) {
+      const normalizedRoot = advisorPath(root);
+      const normalized = advisorPath(value);
+      if (!normalizedRoot || !normalized) return false;
+      if (normalized === normalizedRoot) return true;
+      const prefix = normalizedRoot.endsWith('/') ? normalizedRoot : `${normalizedRoot}/`;
+      return normalized.startsWith(prefix);
+    }
+
     // Descendants may be flat rows. Match the registered root and complete path components.
-    function advisorTree(snapshot, workspaceId) {
-      if (!workspaceId || snapshot?.phase !== 'ready') return [];
+    function advisorTree(snapshot, workspaceId, rootPath) {
+      if (snapshot?.phase !== 'ready') return [];
+      if (typeof rootPath === 'string' && rootPath.length > 0) {
+        const explicit = advisorPath(rootPath);
+        if (!explicit) return [];
+        return snapshot.items.filter(w => advisorWithin(explicit, w?.path));
+      }
+      if (!workspaceId) return [];
       const root = snapshot.items.find(w => w.workspaceId === workspaceId);
       if (!root?.path) return [];
-      const prefix = root.path.replace(/[\\/]+$/, '') + (root.path.includes('\\') ? '\\' : '/');
-      return snapshot.items.filter(w => w === root || w.path.startsWith(prefix));
+      const prefix = advisorPath(root.path);
+      if (!prefix) return [];
+      return snapshot.items.filter(w => w === root || advisorWithin(prefix, w?.path));
     }
 
     // The native session policy leaves empty workspace headers. Scope the header rule to
@@ -8750,8 +8824,9 @@ body[data-ds-dark-theme] .bt-advisor { background:#1b1d22; color:#e4e9f1; border
       style.dataset.advisorWorkspaces = '';
       let ids = [];
       let rootId;
+      let rootPath = null;
       const sync = () => {
-        const tree = advisorTree(workspaces.getSnapshot(), rootId);
+        const tree = advisorTree(workspaces.getSnapshot(), rootId, rootPath);
         const css = tree.map(w => `div[style*="--dsh-workspace-indent"]:has(> span > [data-row-key="workspace:${CSS.escape(w.workspaceId)}"]) { display:none !important; }`).join('\n');
         if (css !== style.textContent) style.textContent = css;
         const next = tree.flatMap(w => w.sessionIds);
@@ -8761,8 +8836,10 @@ body[data-ds-dark-theme] .bt-advisor { background:#1b1d22; color:#e4e9f1; border
       };
       const selectRoot = () => {
         const next = (teamLink.getIndex()?.groups || groups).find(group => group.advisorWorkspaceId)?.advisorWorkspaceId;
-        if (next === rootId) return;
+        const configured = teamLink.getAdvisorWorkspacePath?.() || null;
+        if (next === rootId && configured === rootPath) return;
         rootId = next;
+        rootPath = configured;
         sync();
       };
       let release, stopList;
@@ -8773,7 +8850,7 @@ body[data-ds-dark-theme] .bt-advisor { background:#1b1d22; color:#e4e9f1; border
       };
       const refresh = () => {
         selectRoot();
-        if (!rootId) {
+        if (!rootId && !rootPath) {
           if (release) detach();
           return;
         }
@@ -8795,20 +8872,41 @@ body[data-ds-dark-theme] .bt-advisor { background:#1b1d22; color:#e4e9f1; border
       return () => { stopIndex(); detach(); };
     }
 
-    function advisorRows(workspaces, sessions, workspaceId) {
+    function advisorRows(workspaces, sessions, workspaceId, rootPath) {
       if (workspaces?.phase !== 'ready' || sessions?.phase !== 'ready') return null;
-      const tree = advisorTree(workspaces, workspaceId);
+      const requested = typeof rootPath === 'string' && rootPath.length > 0;
+      const explicit = requested ? advisorPath(rootPath) : null;
+      if (requested && !explicit) return [];
+      const tree = advisorTree(workspaces, workspaceId, rootPath);
       const bySession = new Map();
-      const archived = new Set(workspaces.archivedSessionIds);
+      const archived = new Set(workspaces.archivedSessionIds || []);
       for (const w of tree) for (const id of w.sessionIds) bySession.set(id, w);
       const rows = [];
       for (const id of sessions.ids) {
-        const w = bySession.get(id);
         const session = sessions.byId[id];
-        if (!w || !session || session.parentId || session.origin === 'subagent' || id.startsWith('session-botteam')) continue;
+        if (!session) continue;
+        const membership = bySession.get(id);
+        let w = membership;
+        if (explicit) {
+          const cwd = advisorPath(session.cwd);
+          if (typeof session.cwd === 'string' && session.cwd.length > 0) {
+            if (!cwd || !advisorWithin(explicit, cwd)) continue;
+          } else if (!w) {
+            continue;
+          }
+        }
+        if (!w) {
+          if (!explicit) continue;
+          w = { workspaceId: null, title: '', path: typeof session.cwd === 'string' ? session.cwd : explicit };
+        }
+        if (session.parentId || session.origin === 'subagent' || session.origin === 'task' || id.startsWith('session-botteam')) continue;
         const title = session.displayTitle || session.title || w.title || id;
-        const scheduled = /[\\/]scheduled[\\/]/.test(w.path);
-        const parent = scheduled && tree.find(a => w.path.startsWith(a.path + '/scheduled/'));
+        const path = advisorPath(w.path) || '';
+        const scheduled = /\/scheduled\//.test(path);
+        const parent = scheduled && tree.find((a) => {
+          const root = advisorPath(a.path);
+          return root && path.startsWith(`${root}/scheduled/`);
+        });
         const im = !!session.projectionValues?.dshImChannel || /^(微信|企业微信|飞书|钉钉|WeChat|WeCom|QQ|Telegram|Slack|Discord|DingTalk|Feishu|IM) · /i.test(session.title || title);
         const label = [parent?.title, w.title, im && uiT('微信 / IM')].filter(Boolean).join(' · ');
         rows.push({ id, title, label, im, scheduled, archived: archived.has(id), updatedAt: session.updatedAt });
@@ -8845,9 +8943,13 @@ body[data-ds-dark-theme] .bt-advisor { background:#1b1d22; color:#e4e9f1; border
       return { entries, messages: messages.filter(m => m.text.trim()).sort((a, b) => a.seq - b.seq) };
     }
 
-    function AdvisorHistory({ workspaceId, onClose }) {
+    function AdvisorHistory({ workspaceId, workspacePath, onClose }) {
       const dialog = React.useRef(null);
       const request = React.useRef(null);
+      const pathRef = React.useRef(typeof workspacePath === 'string' && workspacePath.length > 0
+        ? advisorPath(workspacePath) : (advisorPath(teamLink.getAdvisorWorkspacePath?.()) || null));
+      const explicitPath = typeof workspacePath === 'string' && workspacePath.length > 0 ? advisorPath(workspacePath) : null;
+      if (explicitPath) pathRef.current = explicitPath;
       const [query, setQuery] = React.useState('');
       const [filter, setFilter] = React.useState('all');
       const [rows, setRows] = React.useState(null);
@@ -8858,7 +8960,8 @@ body[data-ds-dark-theme] .bt-advisor { background:#1b1d22; color:#e4e9f1; border
       const [attempt, retry] = React.useReducer(n => n + 1, 0);
       const workspaces = appCtx.get('workspaces').list;
       const sessions = appCtx.get('sessions').list;
-      const list = () => advisorRows(workspaces.getSnapshot(), sessions.getSnapshot(), workspaceId);
+      const list = () => advisorRows(workspaces.getSnapshot(), sessions.getSnapshot(), workspaceId,
+        pathRef.current || teamLink.getAdvisorWorkspacePath?.() || null);
       const current = rows?.find(row => row.id === id);
       const reset = () => {
         request.current?.abort();
@@ -8866,8 +8969,8 @@ body[data-ds-dark-theme] .bt-advisor { background:#1b1d22; color:#e4e9f1; border
       };
       React.useEffect(() => {
         const element = dialog.current;
-        element.showModal();
-        return () => { request.current?.abort(); element.close(); };
+        element?.showModal();
+        return () => { request.current?.abort(); element?.close(); };
       }, []);
       React.useEffect(() => {
         const controller = new AbortController();
@@ -8876,16 +8979,22 @@ body[data-ds-dark-theme] .bt-advisor { background:#1b1d22; color:#e4e9f1; border
         // This Host route is owner-only. Check again before accessing the private catalog.
         api.navigation(controller.signal).then(data => {
           if (controller.signal.aborted) return;
-          if (!data.ok || !data.capabilities?.advisorWorkspace || !data.groups.some(g => g.advisorWorkspaceId === workspaceId)) {
+          const configuredPath = typeof data?.config?.advisorWorkspacePath === 'string' && data.config.advisorWorkspacePath.trim().length > 0
+            ? data.config.advisorWorkspacePath.trim() : null;
+          const path = configuredPath ? advisorPath(configuredPath) : null;
+          const authorized = data?.ok && (path || (data?.capabilities?.advisorWorkspace
+            && Array.isArray(data.groups) && data.groups.some(g => g?.advisorWorkspaceId === workspaceId)));
+          if (!authorized) {
             setError(true);
             return;
           }
+          if (path) pathRef.current = path;
           stopSessions = sessions.subscribe(sync);
           stopWorkspaces = workspaces.subscribe(sync);
           sync();
         }).catch(() => { if (!controller.signal.aborted) setError(true); });
         return () => { controller.abort(); stopSessions?.(); stopWorkspaces?.(); };
-      }, [workspaceId, attempt]);
+      }, [workspaceId, workspacePath, attempt]);
       React.useEffect(() => { if (id && !current) reset(); }, [id, current]);
 
       const readPage = async (sessionId, older) => {
@@ -8999,7 +9108,11 @@ body[data-ds-dark-theme] .bt-advisor { background:#1b1d22; color:#e4e9f1; border
       };
 
       const [historyOpen, setHistoryOpen] = React.useState(false);
-      const hub = index?.groups.find(group => group.advisorWorkspaceId && !isDirectGroup(group));
+      const hub = Array.isArray(index?.groups) ? index.groups.find(group => group.advisorWorkspaceId && !isDirectGroup(group)) : undefined;
+      const advisorPath = index?.advisorWorkspacePath || teamLink.getAdvisorWorkspacePath?.() || null;
+      React.useEffect(() => {
+        if (!hub && !advisorPath && historyOpen) setHistoryOpen(false);
+      }, [hub, advisorPath, historyOpen]);
       const pin = hub && props?.wide !== false;
       const model = buildSidebarModel(pin ? { ...index, groups: index.groups.filter(group => group !== hub) } : index || {});
       if (pin) model.groupCount++;
@@ -9287,12 +9400,15 @@ body[data-ds-dark-theme] .bt-advisor { background:#1b1d22; color:#e4e9f1; border
           h(
             'div',
             { className: 'btn-team-foot' },
-            hub ? h('button', { type: 'button', className: 'btn-team-row btn-advisor-history', onClick: () => setHistoryOpen(true) },
+            hub || advisorPath ? h('button', { type: 'button', className: 'btn-team-row btn-advisor-history', onClick: () => setHistoryOpen(true) },
               h('svg', { viewBox: '0 0 24 24', width: 17, height: 17, fill: 'none', stroke: 'currentColor', strokeWidth: 1.7, 'aria-hidden': true },
                 h('path', { d: 'M3 5v5h5M3 10a9 9 0 1 1 1 7M12 7v5l4 2' })),
               h('span', { className: 'btn-team-name' }, uiT('历史会话')),
               h('span', { className: 'btn-team-time' }, uiT('仅自己可见'))) : null,
-            hub && historyOpen ? h(AdvisorHistory, { key: hub.groupId, workspaceId: hub.advisorWorkspaceId,
+            (hub || advisorPath) && historyOpen ? h(AdvisorHistory, {
+              key: `advisor:${hub?.groupId || advisorPath}`,
+              workspaceId: hub?.advisorWorkspaceId ?? null,
+              workspacePath: advisorPath,
               onClose: () => setHistoryOpen(false) }) : null,
             h(
               'button',
@@ -13845,8 +13961,9 @@ body[data-ds-dark-theme] .bt-advisor { background:#1b1d22; color:#e4e9f1; border
           groups: state.groups,
           folders: state.folders,
           activeGroupId: state.activeGroupId,
+          config: state.config,
         });
-      }, [state.loading, state.bots, state.groups, state.folders, state.activeGroupId]);
+      }, [state.loading, state.bots, state.groups, state.folders, state.activeGroupId, state.config]);
       useLocaleRevision();
       const refresh = useBootstrap(dispatch);
       const updates = useUpdateInfo(dispatch, state.updateInfo);
@@ -15119,14 +15236,30 @@ body[data-ds-dark-theme] .bt-advisor { background:#1b1d22; color:#e4e9f1; border
       // a page publication can supply the advisor workspace later.
       const disposeFilter = installAdvisorFilter(ctx, []);
       let disposed = false;
-      teamLink.loadSidebar()
-        .then((payload) => {
-          if (disposed) return;
-          if (landingEnabled(payload)) disposeNavigation = startHostNavigation(ctx, layout);
-        })
-        .catch(() => { /* an unreadable bootstrap keeps the native default */ });
+      let retryTimer = null;
+      const retryDelays = [2000, 5000];
+      let retries = 0;
+      teamLink.startSidebar();
+      const loadLanding = () => {
+        teamLink.loadSidebar()
+          .then((payload) => {
+            if (disposed) return;
+            if (landingEnabled(payload)) disposeNavigation = startHostNavigation(ctx, layout);
+          })
+          .catch(() => {
+            if (disposed || retries >= retryDelays.length || typeof setTimeout !== 'function') return;
+            retryTimer = setTimeout(() => {
+              retryTimer = null;
+              if (!disposed) loadLanding();
+            }, retryDelays[retries++]);
+          });
+      };
+      loadLanding();
       return () => {
         disposed = true;
+        if (retryTimer !== null && typeof clearTimeout === 'function') clearTimeout(retryTimer);
+        retryTimer = null;
+        teamLink.stopSidebar();
         disposeFilter?.();
         if (disposeNavigation) disposeNavigation();
       };

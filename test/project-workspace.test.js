@@ -17,7 +17,7 @@ const deferred = () => {
 };
 const busy = (error) => error.code === 'busy';
 
-async function fixture(t) {
+async function fixture(t, raw = {}) {
   const root = await realpath(await mkdtemp(path.join(os.tmpdir(), 'bot-team-project-')));
   const records = new Map();
   const storage = { beforePut: null, failPut: null };
@@ -53,7 +53,7 @@ async function fixture(t) {
     get: () => undefined,
     agents: { get: () => undefined },
   };
-  const config = resolveConfig({ dataDir: path.join(root, 'data'), migrateLegacyLayout: false });
+  const config = resolveConfig({ dataDir: path.join(root, 'data'), migrateLegacyLayout: false, ...raw });
   const service = new BotTeamService(ctx, config, offlineUpdateDependencies);
   await service.ready;
   const project = path.join(root, 'My Project');
@@ -92,6 +92,7 @@ test('sidebar reads visible chat fields without inspecting history, sessions or 
   assert.equal(data.members, undefined);
   assert.equal(data.bots[0].name, bot.name);
   assert.equal(data.bots[0].model, undefined);
+  assert.equal(data.advisorWorkspacePath, undefined, 'the sidebar list stays limited to visible chat fields');
   const direct = data.groups.find(g => g.groupId === group.groupId);
   assert.equal(direct.botId, bot.botId);
   assert.equal(direct.kind, 'direct');
@@ -141,6 +142,21 @@ test('an advisor group can switch projects without loading a direct persona or c
   assert.equal(reopened.getGroup(groupId).advisorWorkspaceId, 'demo');
   assert.equal(reopened.getGroup(group.groupId).advisorWorkspaceId, undefined);
   assert.equal((await service.bootstrapPayload()).groups.find(g => g.groupId === groupId).memberIds.length, 1);
+});
+
+test('the advisor workspace path reaches bootstrap and navigation but not the sidebar list', async (t) => {
+  const root = await realpath(await mkdtemp(path.join(os.tmpdir(), 'bot-team-advisors-')));
+  const advisors = path.join(root, 'advisors');
+  await mkdir(advisors);
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const { service } = await fixture(t, { advisorWorkspacePath: advisors });
+  const sidebar = await (await service.handleBootstrap(new Request('http://localhost/api/bot-team.bootstrap?view=sidebar'))).json();
+  assert.equal(sidebar.advisorWorkspacePath, undefined);
+  assert.equal(sidebar.config.advisorWorkspacePath, advisors);
+  const navigation = await (await service.handleBootstrap(new Request('http://localhost/api/bot-team.bootstrap?view=navigation'))).json();
+  assert.equal(navigation.config.advisorWorkspacePath, advisors);
+  const full = await service.bootstrapPayload();
+  assert.equal(full.config.advisorWorkspacePath, advisors);
 });
 
 test('project selection persists for direct and group chats, broadcasts, and resets without deleting files', async (t) => {

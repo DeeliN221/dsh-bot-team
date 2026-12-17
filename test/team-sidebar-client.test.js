@@ -161,6 +161,59 @@ test('advisor group is pinned once above folders, while direct chats initially s
   assert.ok(byName(expanded, BOT.name));
 });
 
+test('a closed advisor history stays closed when the advisor group disappears and returns', () => {
+  const client = loadClient({ localStorage: memory(), lifecycleEffects: true });
+  const hub = groupChat({ groupId: 'hub', title: '顾问组', advisorWorkspaceId: 'root' });
+  boot(client, null, { groups: [hub] });
+  const render = () => client.render(client.TeamsSidebarSection, { wide: true });
+  const open = () => walk(render()).find(node => node.type === 'button' && text(node).startsWith('历史会话'));
+  let tree = render();
+  client.flushEffects();
+  open().props.onClick();
+  tree = render();
+  client.flushEffects();
+  assert.equal(walk(tree).some(node => typeof node.type === 'function' && node.props?.onClose), true,
+    'clicking the foot row opens the history dialog');
+  client.teamLink.publish({ bots: [], groups: [], folders: [], config: { advisorWorkspacePath: null } });
+  tree = render();
+  client.flushEffects();
+  tree = render();
+  assert.equal(walk(tree).some(node => typeof node.type === 'function' && node.props?.onClose), false,
+    'losing the advisor group closes the dialog');
+  boot(client, null, { groups: [hub] });
+  tree = render();
+  client.flushEffects();
+  tree = render();
+  assert.equal(walk(tree).some(node => typeof node.type === 'function' && node.props?.onClose), false,
+    'the dialog stays closed after the group returns');
+  client.unmount();
+});
+
+test('advisor paths published from config, direct fields and empty values follow one rule', () => {
+  const client = loadClient({ localStorage: memory() });
+  const publish = extra => client.teamLink.publish({ bots: [], groups: [], folders: [], ...extra });
+  publish({ advisorWorkspacePath: '  /team  ' });
+  assert.equal(client.teamLink.getAdvisorWorkspacePath(), '/team');
+  assert.equal(client.teamLink.getIndex().advisorWorkspacePath, '/team');
+  publish({ bots: [BOT], groups: [], folders: [] });
+  assert.equal(client.teamLink.getAdvisorWorkspacePath(), '/team', 'a chat list update keeps the configured root');
+  publish({ advisorWorkspacePath: '/other', config: { advisorWorkspacePath: '/from-config' } });
+  assert.equal(client.teamLink.getAdvisorWorkspacePath(), '/from-config', 'the config field wins');
+  publish({ advisorWorkspacePath: '/direct', config: {} });
+  assert.equal(client.teamLink.getAdvisorWorkspacePath(), '/direct', 'a config without the field keeps the direct path');
+  for (const cleared of [null, '', '   ', 17, {}]) {
+    publish({ advisorWorkspacePath: '/team' });
+    publish({ advisorWorkspacePath: cleared });
+    assert.equal(client.teamLink.getAdvisorWorkspacePath(), null, `clearing with ${JSON.stringify(cleared)}`);
+    publish({ advisorWorkspacePath: '/team' });
+    publish({ config: { advisorWorkspacePath: cleared } });
+    assert.equal(client.teamLink.getAdvisorWorkspacePath(), null, `clearing from config with ${JSON.stringify(cleared)}`);
+  }
+  publish({ advisorWorkspacePath: '/team' });
+  publish({ config: { advisorWorkspacePath: '/t2' }, advisorWorkspacePath: null });
+  assert.equal(client.teamLink.getAdvisorWorkspacePath(), '/t2', 'an explicit config field beats a null direct field');
+});
+
 // ── the list itself ───────────────────────────────────────────────────────
 
 test('the list shows one line per single chat and per group, like the session tree', () => {
@@ -436,6 +489,29 @@ test('a stalled prefetch releases the shared request and retry activates the adv
   assert.equal(installed, 1);
   dispose();
   assert.equal(installed, 0);
+});
+
+test('unloading the plugin aborts a shared read and ignores its late response', async () => {
+  let signal, resolveResponse, cancelled = 0;
+  const client = loadClient({
+    fetch: (_url, options) => {
+      signal = options.signal;
+      return new Promise(resolve => { resolveResponse = resolve; });
+    },
+    setTimeout: () => 1,
+    clearTimeout: () => { cancelled++; },
+  });
+  const { ctx } = hostShell();
+  const dispose = client.installHostNavigation(ctx);
+  const pending = client.teamLink.loadSidebar();
+  assert.equal(signal.aborted, false);
+  dispose();
+  assert.equal(signal.aborted, true);
+  assert.equal(cancelled, 1);
+  resolveResponse(sidebarResponse());
+  await pending;
+  assert.equal(client.teamLink.getIndex(), null);
+  assert.equal(await client.teamLink.loadSidebar(), undefined);
 });
 
 test('a mounted page owns the index, so the list stops polling it', async () => {

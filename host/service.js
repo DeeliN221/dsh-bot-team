@@ -438,7 +438,10 @@ export class BotTeamService {
       return this.withReady(() => json({
         ok: true,
         capabilities: { advisorWorkspace: true },
-        config: { defaultLanding: this.config.defaultLanding },
+        config: {
+          defaultLanding: this.config.defaultLanding,
+          advisorWorkspacePath: this.config.advisorWorkspacePath ?? null,
+        },
         ...(view === 'sidebar' ? this.sidebarIndex() : {
           groups: this.groupChats().filter(g => g.advisorWorkspaceId).map(({ advisorWorkspaceId }) => ({ advisorWorkspaceId })),
         }),
@@ -543,6 +546,7 @@ export class BotTeamService {
         dataDir: this.config.dataDir,
         personasDir: this.config.botsDir,
         defaultCwd: this.config.defaultCwd,
+        advisorWorkspacePath: this.config.advisorWorkspacePath ?? null,
         botSandbox: this.config.botSandbox,
         botApprovalPolicy: this.config.botApprovalPolicy,
         dailyTokenBudget: this.config.dailyTokenBudget,

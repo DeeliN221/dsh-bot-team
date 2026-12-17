@@ -18,12 +18,28 @@ export function resolveConfig(raw = {}) {
   const defaultCwd = typeof raw.defaultCwd === 'string' && raw.defaultCwd.trim().length > 0
     ? raw.defaultCwd.trim()
     : process.cwd();
+  let advisorWorkspacePath;
+  if (typeof raw.advisorWorkspacePath === 'string' && raw.advisorWorkspacePath.trim().length > 0) {
+    const configured = raw.advisorWorkspacePath.trim();
+    if (!path.isAbsolute(configured) || configured.includes('\0')) {
+      throw new Error('advisorWorkspacePath must be an absolute directory path');
+    }
+    advisorWorkspacePath = path.resolve(configured);
+    if (advisorWorkspacePath === path.parse(advisorWorkspacePath).root) {
+      throw new Error('advisorWorkspacePath must be narrower than the filesystem root');
+    }
+  } else if (raw.advisorWorkspacePath !== undefined && raw.advisorWorkspacePath !== '') {
+    throw new Error('advisorWorkspacePath must be an absolute directory path');
+  } else {
+    advisorWorkspacePath = undefined;
+  }
   const positiveInt = (value, fallback, min, max) =>
     Number.isInteger(value) && value >= min && value <= max ? value : fallback;
   return {
     dataDir: path.resolve(dataDir),
     botsDir: path.resolve(botsDir),
     defaultCwd: path.resolve(defaultCwd),
+    advisorWorkspacePath,
     migrateLegacyLayout: raw.migrateLegacyLayout !== false,
     maxParallelTurns: positiveInt(raw.maxParallelTurns, 3, 1, 8),
     maxContextMessages: positiveInt(raw.maxContextMessages, 40, 5, 200),
