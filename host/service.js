@@ -433,16 +433,46 @@ export class BotTeamService {
   }
 
   handleBootstrap(request) {
-    // The initial sidebar and the private catalog need neither chat previews nor model discovery.
-    if (request && new URL(request.url).searchParams.get('view') === 'navigation') {
+    const view = request && new URL(request.url).searchParams.get('view');
+    if (view === 'navigation' || view === 'sidebar') {
       return this.withReady(() => json({
         ok: true,
         capabilities: { advisorWorkspace: true },
         config: { defaultLanding: this.config.defaultLanding },
-        groups: this.groupChats().filter(g => g.advisorWorkspaceId).map(({ advisorWorkspaceId }) => ({ advisorWorkspaceId })),
+        ...(view === 'sidebar' ? this.sidebarIndex() : {
+          groups: this.groupChats().filter(g => g.advisorWorkspaceId).map(({ advisorWorkspaceId }) => ({ advisorWorkspaceId })),
+        }),
       }));
     }
     return this.withReady(async () => json(await this.bootstrapPayload()));
+  }
+
+  // Navigation never needs session probes, message history, tasks or model discovery.
+  sidebarIndex() {
+    return {
+      bots: this.repo.allBots().map(({ botId, name, avatar, createdAt }) => ({ botId, name, avatar, createdAt })),
+      groups: this.repo.allGroups().map(group => {
+        const { groupId, kind, botId, title, avatar, folderId, order, createdAt, advisorWorkspaceId } = group;
+        const last = this.repo.lastMessageOf(groupId);
+        return {
+          groupId, kind, botId, title, avatar, folderId, order, createdAt, advisorWorkspaceId,
+          memberCount: advisorWorkspaceId ? this.repo.membersOf(groupId).length : undefined,
+          running: this.engine.isRunning(groupId),
+          topic: !last && group.topic ? group.topic.slice(0, 240) : undefined,
+          lastMessage: last ? this.messagePreview(last) : null,
+        };
+      }),
+      folders: this.repo.allFolders().map(({ folderId, title, order, createdAt }) => ({ folderId, title, order, createdAt })),
+    };
+  }
+
+  messagePreview(message) {
+    return {
+      text: String(message.text || '').slice(0, 240) ||
+        (Array.isArray(message.attachments) && message.attachments.length > 0 ? '[附件]' : ''),
+      authorName: this.authorName(message),
+      createdAt: message.createdAt,
+    };
   }
 
   async handleUpdateHttp(request) {
@@ -488,11 +518,8 @@ export class BotTeamService {
           ? {
               messageId: lastMessage.messageId,
               seq: lastMessage.seq,
-              text: String(lastMessage.text || '').slice(0, 240) ||
-                (Array.isArray(lastMessage.attachments) && lastMessage.attachments.length > 0 ? '[附件]' : ''),
               status: lastMessage.status,
-              authorName: this.authorName(lastMessage),
-              createdAt: lastMessage.createdAt,
+              ...this.messagePreview(lastMessage),
             }
           : null,
       };

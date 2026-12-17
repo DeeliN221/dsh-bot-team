@@ -73,6 +73,33 @@ async function fixture(t) {
   return { service, root, project, group, bot, ctx, config, domain, storage, records, frames };
 }
 
+test('sidebar reads visible chat fields without inspecting history, sessions or models', async t => {
+  const { service, group, bot, ctx } = await fixture(t);
+  ctx.get = key => key === 'workspaceRegistry' ? { get: id => ({ id }) } : undefined;
+  const hub = await service.createGroup({ title: 'Advisors', advisorWorkspaceId: 'demo' });
+  await service.addMember({ groupId: hub.groupId, botId: bot.botId });
+  const fail = () => assert.fail('unexpected full bootstrap');
+  t.mock.method(service.repo, 'messagesOf', fail);
+  t.mock.method(service, 'conversationBlockers', fail);
+  t.mock.method(service, 'getModelCatalog', fail);
+  t.mock.method(service.repo, 'lastMessageOf', id => id === group.groupId
+    ? { author: { type: 'human' }, text: 'a'.repeat(300), createdAt: 42 } : null);
+  const response = await service.handleBootstrap(new Request('http://localhost/api/bot-team.bootstrap?view=sidebar'));
+  const data = await response.json();
+  assert.equal(data.ok, true);
+  assert.equal(data.config.defaultLanding, service.config.defaultLanding);
+  assert.equal(data.capabilities.advisorWorkspace, true);
+  assert.equal(data.members, undefined);
+  assert.equal(data.bots[0].name, bot.name);
+  assert.equal(data.bots[0].model, undefined);
+  const direct = data.groups.find(g => g.groupId === group.groupId);
+  assert.equal(direct.botId, bot.botId);
+  assert.equal(direct.kind, 'direct');
+  assert.equal(direct.workspaceCwd, undefined);
+  assert.deepEqual(direct.lastMessage, { authorName: '用户', text: 'a'.repeat(240), createdAt: 42 });
+  assert.equal(data.groups.find(g => g.advisorWorkspaceId === 'demo').memberCount, 1);
+});
+
 test('an advisor group can start in a validated project directory', async t => {
   const { service, project, ctx } = await fixture(t);
   ctx.get = key => key === 'workspaceRegistry' ? { get: id => ({ id }) } : undefined;

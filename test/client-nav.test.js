@@ -216,7 +216,7 @@ const flush = () => new Promise(resolve => setTimeout(resolve, 0));
 
 const bootstrapFetch = (config, { fail = false } = {}) => () => (fail
   ? Promise.reject(new Error('host unreachable'))
-  : Promise.resolve({ ok: true, status: 200, json: async () => ({ ok: true, ...(config === undefined ? {} : { config }) }) }));
+  : Promise.resolve({ ok: true, status: 200, json: async () => ({ ok: true, bots: [], groups: [], folders: [], ...(config === undefined ? {} : { config }) }) }));
 
 function wired(options = {}) {
   const fake = shell(options);

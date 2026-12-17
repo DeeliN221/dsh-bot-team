@@ -352,6 +352,15 @@ window.__ModuleLoader__.load({
 
     const api = {
       bootstrap: (signal) => request(ROUTES.bootstrap, { method: 'GET', signal }),
+      async sidebar() {
+        const controller = new AbortController();
+        const timer = setTimeout(() => controller.abort(), 10000);
+        try {
+          return await request(`${ROUTES.bootstrap}?view=sidebar`, { method: 'GET', signal: controller.signal });
+        } finally {
+          clearTimeout(timer);
+        }
+      },
       navigation: (signal) => request(`${ROUTES.bootstrap}?view=navigation`, { method: 'GET', signal }),
       updateInfo: (signal) => request(ROUTES.update, { method: 'GET', signal }),
       checkUpdate: (signal) => request(ROUTES.update, { method: 'POST', signal }),
@@ -1098,6 +1107,8 @@ window.__ModuleLoader__.load({
       "打开原会话": "Open original session",
       "返回列表": "Back to list",
       "没有匹配的会话": "No matching sessions",
+      "正在读取 Bot Team…": "Loading Bot Team…",
+      "列表加载失败": "Could not load chats",
       "正在读取历史会话…": "Loading session history…",
       "无法读取会话，请检查连接或访问权限。": "Check your connection and session access, then try again.",
       "本页没有已完成的问答": "No completed replies on this page",
@@ -2574,6 +2585,8 @@ window.__ModuleLoader__.load({
 
     function createTeamLink() {
       let index = null;
+      let publishedAt = 0;
+      let pendingSidebar = null;
       let sectionAlive = 0;
       // Which half owns the list chrome. `null` follows the region: the sidebar
       // when its tab is mounted, the page otherwise. The footer's explicit
@@ -2686,7 +2699,24 @@ window.__ModuleLoader__.load({
             chromeListeners.delete(listener);
           };
         },
+        // Owned by the plugin, not a tab mount. A late response must never
+        // replace a newer list published by the page or its event stream.
+        loadSidebar() {
+          if (pendingSidebar) return pendingSidebar;
+          const previous = index;
+          pendingSidebar = api.sidebar().then(data => {
+            if (![data.bots, data.groups, data.folders].every(Array.isArray)) throw new Error('Invalid sidebar index');
+            if (index === previous) this.publish(data);
+            return data;
+          }).finally(() => { pendingSidebar = null; });
+          return pendingSidebar;
+        },
+        refreshSidebar() {
+          if (index && (pageSinks.size || Date.now() - publishedAt < 5000)) return Promise.resolve();
+          return this.loadSidebar();
+        },
         publish(source) {
+          publishedAt = Date.now();
           index = {
             bots: Array.isArray(source && source.bots) ? source.bots : [],
             groups: Array.isArray(source && source.groups) ? source.groups : [],
@@ -8713,7 +8743,7 @@ body[data-ds-dark-theme] .bt-advisor { background:#1b1d22; color:#e4e9f1; border
     // The native session policy leaves empty workspace headers. Scope the header rule to
     // registered keys, including descendants promoted to roots in the flat layout.
     function installAdvisorFilter(ctx, groups) {
-      const workspaces = ctx.get('workspaces')?.list;
+      const workspaces = ctx.get?.('workspaces')?.list;
       if (!workspaces || !ctx.uiWorkspace?.registerSidebarHiddenSessions) return;
       const listeners = new Set();
       const style = document.createElement('style');
@@ -8922,8 +8952,7 @@ body[data-ds-dark-theme] .bt-advisor { background:#1b1d22; color:#e4e9f1; border
      *
      * Renders the chat list only: the conversation itself stays in the
      * bot-team main panel, which this row click selects. Data comes from the
-     * shared link — the page publishes it while open, the occupant fetches the
-     * same bootstrap while no page is mounted (a fresh load has no page yet).
+     * shared link. Startup preloads it and an open chat keeps it current.
      */
     function TeamsSidebarSection(props) {
       const [index, setIndex] = React.useState(() => teamLink.getIndex());
@@ -8934,26 +8963,20 @@ body[data-ds-dark-theme] .bt-advisor { background:#1b1d22; color:#e4e9f1; border
       // the Workspace browser); today's declaration passes only the column state.
       const externalScroller = props && typeof props.bindScrollerRef === 'function' ? props.bindScrollerRef : null;
 
+      const [failed, setFailed] = React.useState(false);
+      const load = () => {
+        setFailed(false);
+        teamLink.refreshSidebar().catch(() => setFailed(true));
+      };
       React.useEffect(() => {
         const detach = teamLink.attachSection();
-        const unsubscribe = teamLink.subscribeIndex(() => setIndex(teamLink.getIndex()));
-        let alive = true;
-        // No mounted page publishes the list: read the same bootstrap it would
-        // read, so the tab works before the first chat is opened. While a page
-        // is open its own SSE keeps the published index current, so skip.
-        const load = async () => {
-          if (!alive || teamLink.pageMounted()) return;
-          try {
-            const data = await api.bootstrap();
-            if (alive && data && !teamLink.pageMounted()) teamLink.publish(data);
-          } catch {
-            /* keep the last known list; the page publishes one when it opens */
-          }
-        };
+        const sync = () => setIndex(teamLink.getIndex());
+        const unsubscribe = teamLink.subscribeIndex(sync);
+        sync();
         const refresh = () => {
-          if (!teamPageHidden()) void load();
+          if (!teamPageHidden()) load();
         };
-        void load();
+        load();
         const target = typeof window !== 'undefined' ? window : null;
         if (target && typeof target.addEventListener === 'function') {
           target.addEventListener('focus', refresh);
@@ -8961,7 +8984,6 @@ body[data-ds-dark-theme] .bt-advisor { background:#1b1d22; color:#e4e9f1; border
         }
         const timer = typeof setInterval === 'function' ? setInterval(refresh, TEAM_INDEX_REFRESH_MS) : null;
         return () => {
-          alive = false;
           detach();
           unsubscribe();
           if (timer !== null && typeof clearInterval === 'function') clearInterval(timer);
@@ -9071,7 +9093,7 @@ body[data-ds-dark-theme] .bt-advisor { background:#1b1d22; color:#e4e9f1; border
           active: group.groupId === activeGroupId,
           running: group.running === true,
           pinned: group === hub,
-          time: group === hub ? uiT('{count} 位顾问', { count: group.memberIds?.length || 0 }) : last ? formatListTime(last.createdAt) : '',
+          time: group === hub ? uiT('{count} 位顾问', { count: group.memberCount ?? group.memberIds?.length ?? 0 }) : last ? formatListTime(last.createdAt) : '',
           tooltip: groupTooltip(group),
           indent,
           avatar: h(GroupAvatar, { group, size: 20 }),
@@ -9149,12 +9171,12 @@ body[data-ds-dark-theme] .bt-advisor { background:#1b1d22; color:#e4e9f1; border
         model.ungrouped.length ? h('span', { className: 'btn-team-count' }, String(model.ungrouped.length)) : null,
       );
 
-      const directBody = isCollapsed(SECTION_DIRECT)
+      const directBody = !index || isCollapsed(SECTION_DIRECT)
         ? null
         : model.direct.length
           ? model.direct.map(directRow)
           : h('div', { className: 'btn-team-note' }, uiT('还没有单聊，点 + 创建一位 Bot'));
-      const groupsBody = isCollapsed(SECTION_GROUPS)
+      const groupsBody = !index || isCollapsed(SECTION_GROUPS)
         ? null
         : [
             hub ? groupRow(hub, false) : null,
@@ -9195,6 +9217,9 @@ body[data-ds-dark-theme] .bt-advisor { background:#1b1d22; color:#e4e9f1; border
           h(
             'div',
             { className: 'btn-team-rail', 'data-team-nav': 'rail' },
+            !index && (failed
+              ? railButton('retry', uiT('重试'), uiT('列表加载失败'), false, h(MessageActionIcon, { name: 'retry' }), load)
+              : h('span', { role: 'status', 'aria-label': uiT('正在读取 Bot Team…') }, '…')),
             model.direct.map((entry) => {
               const group = entry.group;
               const active = !!group && group.groupId === activeGroupId;
@@ -9253,7 +9278,11 @@ body[data-ds-dark-theme] .bt-advisor { background:#1b1d22; color:#e4e9f1; border
               ]),
               groupsBody,
             ),
-            index ? null : h('div', { key: 'loading', className: 'btn-team-note' }, uiT('正在读取 Bot Team…')),
+            !index && (failed
+              ? h('button', { type: 'button', className: 'btn-team-row', onClick: load, title: uiT('重试'),
+                  'aria-label': `${uiT('列表加载失败')} · ${uiT('重试')}` },
+                  h(MessageActionIcon, { name: 'retry' }), uiT('列表加载失败'))
+              : h('div', { role: 'status', className: 'btn-team-note' }, uiT('正在读取 Bot Team…'))),
           ),
           h(
             'div',
@@ -15086,20 +15115,18 @@ body[data-ds-dark-theme] .bt-advisor { background:#1b1d22; color:#e4e9f1; border
       if (!layout || typeof layout.selectPanel !== 'function'
         || !ctx.slots || typeof ctx.slots.entries !== 'function') return () => {};
       let disposeNavigation = null;
-      let disposeFilter = null;
+      // Watch the shared index even when the first request fails. A retry or
+      // a page publication can supply the advisor workspace later.
+      const disposeFilter = installAdvisorFilter(ctx, []);
       let disposed = false;
-      const controller = typeof AbortController === 'function' ? new AbortController() : null;
-      Promise.resolve()
-        .then(() => api.navigation(controller ? controller.signal : undefined))
+      teamLink.loadSidebar()
         .then((payload) => {
           if (disposed) return;
-          if (payload?.ok && payload.capabilities?.advisorWorkspace) disposeFilter = installAdvisorFilter(ctx, payload.groups);
           if (landingEnabled(payload)) disposeNavigation = startHostNavigation(ctx, layout);
         })
         .catch(() => { /* an unreadable bootstrap keeps the native default */ });
       return () => {
         disposed = true;
-        if (controller) controller.abort();
         disposeFilter?.();
         if (disposeNavigation) disposeNavigation();
       };

@@ -350,31 +350,92 @@ test('the foot row is a detour into the full layout, not a mode that sticks', ()
 
 // ── data while no page is mounted ─────────────────────────────────────────
 
-test('a fresh load fills the list from the same bootstrap the page reads', async () => {
-  const payload = {
-    ok: true,
-    bots: [BOT, OTHER],
-    groups: [directChat(BOT)],
-    folders: [],
-    config: {},
-    members: [],
-    modelCatalog: { groups: [], default: null },
-    capabilities: {},
-  };
+const sidebarResponse = (bots = [BOT]) => ({
+  ok: true, status: 200, json: async () => ({ ok: true, bots, groups: bots.map(bot => directChat(bot)), folders: [] }),
+});
+
+test('startup and repeated switches share one read even when the list unmounts before it resolves', async () => {
+  const urls = [];
+  const pending = Promise.withResolvers();
+  const store = memory();
+  const client = loadClient({ localStorage: store, lifecycleEffects: true, fetch(url) {
+    urls.push(url);
+    return pending.promise;
+  } });
+  const dispose = client.installHostNavigation(hostShell().ctx);
+  const render = () => client.render(client.TeamsSidebarSection, { wide: true });
+  for (let i = 0; i < 2; i++) {
+    const tree = render();
+    assert.match(text(tree), /正在读取/);
+    assert.doesNotMatch(text(tree), /还没有/);
+    client.flushEffects();
+    client.unmount();
+  }
+  pending.resolve(sidebarResponse());
+  await flush();
+  assert.ok(byName(render(), BOT.name));
+  client.flushEffects();
+  assert.deepEqual(urls, ['/api/bot-team.bootstrap?view=sidebar']);
+  assert.equal(loadClient({ localStorage: store }).teamLink.getIndex(), null, 'another client cannot inherit chat names');
+  dispose();
+});
+
+test('an opening page can use the fast list and late responses cannot overwrite a live page', async () => {
+  const pending = Promise.withResolvers();
+  const client = loadClient({ fetch: () => pending.promise });
+  client.teamLink.attachPage(() => {});
+  const read = client.teamLink.refreshSidebar();
+  client.teamLink.publish({ bots: [OTHER], groups: [], folders: [], activeGroupId: 'latest' });
+  pending.resolve(sidebarResponse());
+  await read;
+  assert.equal(client.teamLink.getIndex().activeGroupId, 'latest');
+  assert.equal(client.teamLink.getIndex().bots[0].name, OTHER.name);
+});
+
+test('a failed first read offers retry, a failed refresh keeps rows, and only confirmed empty lists show hints', async () => {
+  let attempts = 0;
+  const client = loadClient({ localStorage: memory(), lifecycleEffects: true, fetch: async () => {
+    if (++attempts === 2) return sidebarResponse();
+    if (attempts === 4) return sidebarResponse([]);
+    throw new Error('offline');
+  } });
+  const render = (wide = true) => client.render(client.TeamsSidebarSection, { wide });
+  render(); client.flushEffects(); await flush();
+  assert.doesNotMatch(text(render()), /还没有|正在读取/);
+  assert.ok(walk(render(false)).some(node => node.props?.['aria-label'] === '重试'));
+  rows(render()).find(row => row.props['aria-label']?.includes('重试')).props.onClick();
+  await flush();
+  assert.ok(byName(render(), BOT.name));
+  await assert.rejects(client.teamLink.loadSidebar(), /offline/);
+  assert.ok(byName(render(), BOT.name));
+  await client.teamLink.loadSidebar();
+  assert.match(text(render()), /还没有单聊/);
+  assert.match(text(render()), /还没有群聊/);
+});
+
+test('a stalled prefetch releases the shared request and retry activates the advisor filter', async () => {
+  let timeout, attempts = 0, installed = 0;
   const client = loadClient({
-    localStorage: memory(),
-    fetch: (url) => {
-      assert.equal(url, '/api/bot-team.bootstrap');
-      return Promise.resolve({ ok: true, status: 200, json: async () => payload });
+    setTimeout: fn => { timeout = fn; },
+    document: { createElement: () => ({ dataset: {}, remove() {} }), head: { appendChild() {} } },
+    CSS: { escape: String },
+    fetch: async (url, { signal }) => {
+      if (++attempts === 1) return new Promise((resolve, reject) => signal.addEventListener('abort', () => reject(signal.reason)));
+      return { json: async () => ({ ok: true, bots: [], folders: [], groups: [groupChat({ advisorWorkspaceId: 'hub' })] }) };
     },
   });
-  const tree = client.render(client.TeamsSidebarSection, { wide: true });
-  assert.ok(walk(tree).some(node => node.props && node.props.className === 'btn-team-note'),
-    'the empty list says it is still reading');
-  client.flushEffects();
+  const { ctx } = hostShell();
+  ctx.get = () => ({ list: { getSnapshot: () => ({ phase: 'ready', items: [] }), subscribe: () => () => {} } });
+  ctx.uiWorkspace = { registerSidebarHiddenSessions() { installed++; return () => { installed--; }; } };
+  const dispose = client.installHostNavigation(ctx);
+  timeout();
   await flush();
-  const filled = client.render(client.TeamsSidebarSection, { wide: true });
-  assert.ok(byName(filled, BOT.name), 'the bootstrap lands in the host sidebar list');
+  assert.equal(installed, 0);
+  await client.teamLink.refreshSidebar();
+  assert.equal(attempts, 2);
+  assert.equal(installed, 1);
+  dispose();
+  assert.equal(installed, 0);
 });
 
 test('a mounted page owns the index, so the list stops polling it', async () => {
@@ -387,6 +448,7 @@ test('a mounted page owns the index, so the list stops polling it', async () => 
     },
   });
   client.teamLink.attachPage(() => {});
+  client.teamLink.publish({ bots: [BOT], groups: [], folders: [] });
   client.render(client.TeamsSidebarSection, { wide: true });
   client.flushEffects();
   await flush();
