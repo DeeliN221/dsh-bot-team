@@ -29,7 +29,7 @@ function composer({ fetchAction, fetchSkills, fetchUpload, props: overrides = {}
   local.setTestLocale(locale);
   const props = { state: fixture(local), group: group(), members: [], bots: [], dispatch: event => events.push(event),
     conversationControlRef: { current: null }, onClearReply: () => { cleared.push(true); props.replyTarget = null; }, ...overrides };
-  const node = { style: {}, scrollHeight: 44, selectionStart: 0, focus: noop, setSelectionRange(start) { this.selectionStart = start; } };
+  const node = { style: {}, scrollHeight: 44, offsetHeight: 44, clientHeight: 44, selectionStart: 0, focus: noop, setSelectionRange(start) { this.selectionStart = start; } };
   const render = () => { const tree = local.render(local.Composer, props); const input = walk(tree).find(item => item.type === 'textarea'); input.props.ref.current = node; node.selectionStart = input.props.value.length; return tree; };
   const settle = () => { render(); local.flushEffects(); return render(); };
   const input = () => walk(render()).find(item => item.type === 'textarea');
@@ -118,6 +118,40 @@ test('busy bootstrap remains retryable after runtime work finishes without fresh
   assert.equal(state.refreshTick, 1); assert.equal(state.groups[0].canStartConversation, false);
   running = false; c.props.state = state; c.props.group = state.groups[0]; c.settle(); c.key(); await tick();
   assert.equal(c.requests.length, 2); assert.equal(c.input().props.value, ''); c.local.unmount();
+});
+
+test('stopping replies preserves the draft and Enter can still send while busy', async () => {
+  const c = composer();
+  const send = () => walk(c.render()).find(n => n.props.className === 'bt-send-btn');
+  const stop = () => walk(c.render()).find(n => n.props.className === 'bt-tool-btn bt-tool-danger');
+  assert.equal(c.input().props.enterKeyHint, 'send');
+  assert.equal(send().props['aria-label'], '发送');
+  assert.equal(send().props.disabled, true);
+  assert.equal(stop(), undefined);
+  c.props.members = ['m1', 'm2'].map(id => ({ membershipId: id, groupId: 'g1', botId: id }));
+  c.props.state = { ...c.props.state, statusByMember: { m1: 'running', m2: 'running' } };
+  c.type('follow up');
+  const upload = walk(c.render()).find(n => n.type === 'input' && n.props.type === 'file');
+  upload.props.onChange({ target: { files: [{ name: 'file.txt', size: 1, type: 'text/plain' }], value: 'file' } });
+  await tick();
+  assert.equal(stop().props['aria-label'], '停止全部回复');
+  stop().props.onClick(); await tick();
+  assert.equal(c.requests[0].action, 'message.stop');
+  assert.deepEqual(c.requests[0].payload, { groupId: 'g1', expectedConversationId: 'g1-c1' });
+  assert.equal(c.input().props.value, 'follow up');
+  assert.match(text(c.render()), /file.txt/);
+  assert.equal(send().props.disabled, false);
+  assert.equal(c.key('Enter', { isComposing: true }), false);
+  assert.equal(c.key('Enter', { shiftKey: true }), false);
+  c.key(); await tick();
+  assert.equal(c.requests.length, 2);
+  assert.equal(c.requests[1].action, 'message.post');
+  assert.equal(c.requests[1].payload.expectedConversationId, 'g1-c1');
+  assert.equal(c.requests[1].payload.attachments[0].attachmentId, 'a1');
+  c.props.state = { ...c.props.state, statusByMember: {} };
+  assert.equal(stop(), undefined);
+  assert.equal(send().props.disabled, true);
+  c.local.unmount();
 });
 
 test('synchronous in-flight lock deduplicates Enter, send and menu requests', async () => {
@@ -289,6 +323,20 @@ test('late response from another chat cannot consume its replacement draft', asy
   wait.resolve(Response.json({ ok: true, result: { conversation: conversation(2), ...metadata(2) } })); await tick();
   assert.equal(c.input().props.value, 'other chat draft'); assert.equal(c.cleared.length, 0);
   assert.equal(c.events.find(event => event.type === 'conversationState').groupId, 'g1'); c.local.unmount();
+});
+
+test('upload progress does not replace the send action for a built-in command', async () => {
+  const upload = deferred(); const c = composer({ fetchUpload: () => upload.promise });
+  const send = () => walk(c.render()).find(node => node.props?.className === 'bt-send-btn');
+  walk(c.render()).find(node => node.type === 'input' && node.props.type === 'file').props.onChange({ target: { files: [{ name: 'file.txt', size: 1 }], value: 'file' } });
+  c.type('hello');
+  assert.equal(send().props.disabled, true);
+  assert.equal(send().props['aria-label'], '上传中…');
+  c.type('/new');
+  assert.equal(send().props.disabled, false);
+  assert.equal(send().props['aria-label'], '发送');
+  upload.resolve(Response.json({ attachment: { attachmentId: 'a1', name: 'file.txt', bytes: 1 } })); await tick();
+  c.local.unmount();
 });
 
 test('deleted upload items stay removed when their response arrives after new conversation', async () => {
