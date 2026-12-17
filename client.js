@@ -1331,11 +1331,9 @@ window.__ModuleLoader__.load({
       "导出不完整：已达到 50 页读取上限或历史分页中断，更早内容可能未包含。": "Incomplete export: the 50-page retrieval limit was reached or history pagination stopped. Earlier content may be missing.",
       "选择指令或 Skill": "Choose a command or Skill",
       "↑↓ 选择 · Enter 补全 · Tab 补全 · /new 再次 Enter 执行": "↑↓ choose · Enter/Tab complete · Enter again to run /new",
-      "Enter 发送 · Shift + Enter 换行 · / 选择指令或 Skill": "Enter send · Shift + Enter newline · / choose a command or Skill",
-      "Enter 发送 · Shift + Enter 换行 · @ 提及成员 · / 选择指令或 Skill": "Enter send · Shift + Enter newline · @ mention · / choose a command or Skill",
+      "Enter 发送 · Shift + Enter 换行 · / 选择指令": "Enter send · Shift + Enter newline · / choose a command",
+      "Enter 发送 · Shift + Enter 换行 · @ 提及成员 · / 选择指令": "Enter send · Shift + Enter newline · @ mention · / choose a command",
       "将整个聊天导出为 Markdown（包含所有会话）": "Export the entire chat as Markdown (all conversations)",
-      "将整个聊天导出为 HTML（包含所有会话）": "Export the entire chat as HTML (all conversations)",
-      "将整个聊天导出为 PDF（包含所有会话）": "Export the entire chat as PDF (all conversations)",
       "历史引用只包含所选消息，不会带入其他历史内容": "This quote includes only the selected message, without surrounding history",
       "开始使用": "Get started",
       "选择一个单聊或群聊开始对话": "Select a direct or group chat to start a conversation",
@@ -1444,7 +1442,6 @@ window.__ModuleLoader__.load({
       "插件说明、版本号与开发者信息。": "Plugin description, version, and developer information.",
       "插入 @ 提及": "Insert @ mention",
       "插入 @ 提及，选中群成员": "Insert an @ mention and pick a group member",
-      "插入 /技能名，让 Bot 按 Skill 执行": "Insert /skill-name to have the Bot run a Skill",
       "插入模板": "Insert template",
       "查看 Bot 会话": "View Bot conversation",
       "查看会话": "View conversation",
@@ -1471,7 +1468,10 @@ window.__ModuleLoader__.load({
       "当前是插画头像；可随机换机器人或重置为按名称生成。": "Currently using an illustrated avatar; you can switch to another robot or reset to name-based generation.",
       "当前是随机配色群头像；可再次随机或重置为按名称生成。": "Currently using a randomly colored group avatar; you can randomize again or reset to name-based generation.",
       "当前是随机生成的机器人头像；可再次随机或重置为按名称生成。": "Currently using a randomly generated robot avatar; you can randomize again or reset to name-based generation.",
-      "导出 HTML": "Export HTML",
+      "导出": "Export",
+      "导出格式": "Export format",
+      "返回": "Back",
+      "包含所有会话": "All conversations",
       "导出 Markdown": "Export Markdown",
       "等待审批": "Awaiting approval",
       "低": "Low",
@@ -1943,7 +1943,6 @@ window.__ModuleLoader__.load({
       "导出时间：": "Exported:",
       "消息数：": "Messages:",
       "（单聊）": " (direct chat)",
-      "导出 PDF": "Export PDF",
       "将当前会话导出为 PDF": "Export this conversation as PDF",
       "正在生成 PDF…": "Generating PDF…",
       "PDF 导出失败": "PDF export failed",
@@ -5662,7 +5661,8 @@ button.bt-discussion-tip:hover .bt-discussion-tip-text { color: var(--bt-text-2)
 .bt-root .bt-picker-item[data-active="true"] { background: var(--bt-accent-soft); }
 .bt-root .bt-header-btn:hover { background: var(--bt-hover) !important; border-color: var(--bt-border-strong) !important; }
 .bt-root .bt-icon-btn:hover { background: var(--bt-hover) !important; border-color: var(--bt-border-strong) !important; }
-.bt-root .bt-menu-item:hover { background: var(--bt-hover) !important; filter: none; }
+.bt-root .bt-menu-item:focus-visible { box-shadow: inset 0 0 0 1px var(--bt-border-strong); }
+.bt-root .bt-menu-item:focus-visible, .bt-root .bt-menu-item:hover { background: var(--bt-hover) !important; filter: none; }
 .bt-root .bt-menu-item.bt-menu-danger:hover { background: var(--bt-danger-bg) !important; }
 .bt-root .bt-persona-tpl:hover { background: var(--bt-hover) !important; }
 .bt-root .bt-persona-tpl-btn:hover { background: var(--bt-hover) !important; border-color: var(--bt-border-strong) !important; }
@@ -5779,7 +5779,8 @@ button.bt-discussion-tip:hover .bt-discussion-tip-text { color: var(--bt-text-2)
   .bt-root .bt-header-actions { position: absolute !important; right: 2px !important; top: 0 !important; height: 100% !important; align-items: center !important; gap: 0 !important; }
   .bt-root .bt-header-actions .bt-header-btn,
   .bt-root .bt-header-actions .bt-right-toggle { display: none !important; }
-  .bt-root .bt-header-actions button {
+  .bt-root .bt-header-actions .bt-menu-item { min-height: 40px; }
+  .bt-root .bt-header-actions button:not(.bt-menu-item) {
     background: transparent !important;
     border: 0 !important;
     box-shadow: none !important;
@@ -10414,21 +10415,18 @@ body[data-ds-dark-theme] .bt-advisor { background:#1b1d22; color:#e4e9f1; border
     /** Small monochrome glyphs for the DSH-style + command menu. */
     function AddMenuGlyph({ name, size = 14 }) {
       if (name === 'file') return h(FileGlyph, { size });
-      if (name === 'skill') return h(SkillGlyph, { size });
       if (name === 'mention') {
         return h('span', { style: { fontSize: 13, fontWeight: 600, lineHeight: 1 } }, '@');
       }
       const paths = {
+        back: [h('path', { key: 'p', d: 'm12 5-5 5 5 5' })],
+        next: [h('path', { key: 'p', d: 'm8 5 5 5-5 5' })],
         folder: [h('path', { key: 'p', d: 'M2.5 5a1.5 1.5 0 0 1 1.5-1.5h4l2 2h6A1.5 1.5 0 0 1 17.5 7v8a1.5 1.5 0 0 1-1.5 1.5H4A1.5 1.5 0 0 1 2.5 15Z' })],
         stop: [h('rect', { key: 'r', x: 5, y: 5, width: 10, height: 10, rx: 2 })],
         download: [
           h('path', { key: 'p1', d: 'M10 3v9' }),
           h('path', { key: 'p2', d: 'm6.5 8.5 3.5 3.5 3.5-3.5' }),
           h('path', { key: 'p3', d: 'M4 15.5h12' }),
-        ],
-        code: [
-          h('path', { key: 'p1', d: 'm7 6-4 4 4 4' }),
-          h('path', { key: 'p2', d: 'm13 6 4 4-4 4' }),
         ],
         settings: [
           h('path', { key: 'p1', d: 'M4 6h12M4 10h12M4 14h12' }),
@@ -11084,6 +11082,67 @@ body[data-ds-dark-theme] .bt-advisor { background:#1b1d22; color:#e4e9f1; border
       );
     }
 
+    // Replace the current panel in place so format choices also fit narrow chats.
+    function useChatMenu() {
+      const [level, setLevel] = React.useState(null);
+      const panel = React.useRef(null);
+      const trigger = React.useRef(null);
+      const returning = React.useRef(false);
+      const formats = level === 'formats';
+      const close = () => setLevel(null);
+      const back = () => { returning.current = true; setLevel('main'); };
+      const dismiss = () => { close(); trigger.current?.focus(); };
+      React.useEffect(() => {
+        if (!level) return;
+        const selector = formats ? '[data-format]' : returning.current ? '[aria-haspopup="menu"]' : '[role="menuitem"]:not(:disabled)';
+        returning.current = false;
+        panel.current?.querySelector(selector)?.focus();
+      }, [level]);
+      const onKeyDown = event => {
+        if (event.key === 'Escape' || (formats && event.key === 'ArrowLeft')) {
+          event.preventDefault();
+          event.stopPropagation();
+          if (formats) back();
+          else dismiss();
+        } else if (event.key === 'Tab') {
+          dismiss();
+        } else if (event.key === 'ArrowRight' && event.target.getAttribute('aria-haspopup') === 'menu') {
+          event.preventDefault();
+          setLevel('formats');
+        } else if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
+          const items = Array.from(event.currentTarget.querySelectorAll('[role="menuitem"]:not(:disabled)'));
+          if (!items.length) return;
+          event.preventDefault();
+          const step = event.key === 'ArrowDown' ? 1 : -1;
+          items[(items.indexOf(event.target) + step + items.length) % items.length].focus();
+        }
+      };
+      return {
+        open: !!level, formats, close, back, dismiss,
+        trigger: { ref: trigger, 'aria-haspopup': 'menu', 'aria-expanded': !!level },
+        toggle: () => setLevel(current => current ? null : 'main'),
+        panel: { ref: panel, role: 'menu', onKeyDown },
+        exportButton: { 'aria-haspopup': 'menu', 'aria-expanded': formats, 'aria-label': '导出', onClick: () => setLevel('formats') },
+      };
+    }
+
+    function exportFormats(markdown, html, pdf) {
+      return [['Markdown', markdown], ['HTML', html], ['PDF', pdf]].filter(([, run]) => typeof run === 'function');
+    }
+
+    function renderExportMenu(menu, formats) {
+      const button = { type: 'button', role: 'menuitem', className: 'bt-menu-item', style: { ...S.menuItem, gap: 6, height: 38, fontSize: 13 } };
+      return h(React.Fragment, null,
+        h('button', { ...button, 'aria-label': '返回', onClick: menu.back }, h(AddMenuGlyph, { name: 'back' }), '返回',
+          h('span', { style: S.addMenuDesc }, '包含所有会话')),
+        h('div', { style: S.menuDivider }),
+        formats.map(([format, run]) => h('button', {
+          ...button, key: format, 'data-format': format,
+          onClick: () => { menu.dismiss(); run(); },
+        }, format)),
+      );
+    }
+
     function renderComposer({
       state,
       dispatch,
@@ -11107,7 +11166,6 @@ body[data-ds-dark-theme] .bt-advisor { background:#1b1d22; color:#e4e9f1; border
       const textareaRef = React.useRef(null);
       const shellRef = React.useRef(null);
       const fileInputRef = React.useRef(null);
-      const addMenuRef = React.useRef(null);
       const onResizeRef = React.useRef(onResize);
       onResizeRef.current = onResize;
       const [text, setTextState] = React.useState('');
@@ -11135,9 +11193,9 @@ body[data-ds-dark-theme] .bt-advisor { background:#1b1d22; color:#e4e9f1; border
       const setDraftAttachments = value => updateDraft('attachments', value, setDraftAttachmentsState);
       const bindDraft = id => { draftRef.current.conversationId = id; setDraftConversationId(id); };
       const draftIsStale = !!(currentConversationId(group) && draftConversationId !== currentConversationId(group));
-      const [addMenuOpen, setAddMenuOpen] = React.useState(false);
+      const addMenu = useChatMenu();
       React.useEffect(() => {
-        if (!active) { setAddMenuOpen(false); setPicker(null); }
+        if (!active) { addMenu.close(); setPicker(null); }
       }, [active]);
       const [skillCatalog, setSkillCatalog] = React.useState([]);
       const [skillLoading, setSkillLoading] = React.useState(false);
@@ -11260,7 +11318,7 @@ body[data-ds-dark-theme] .bt-advisor { background:#1b1d22; color:#e4e9f1; border
           setDraftConversationId(saved.conversationId);
           autoReplyMentionRef.current = null;
         }
-        setAddMenuOpen(false);
+        addMenu.close();
         setProjectDialogOpen(false);
         setWorkspaceSaving(false);
         workspaceSavingRef.current = false;
@@ -11289,7 +11347,7 @@ body[data-ds-dark-theme] .bt-advisor { background:#1b1d22; color:#e4e9f1; border
       }, [group && group.groupId, group && group.workspaceCwd, members.length]);
 
       const closeAddMenu = () => {
-        setAddMenuOpen(false);
+        addMenu.close();
         const node = textareaRef.current;
         if (node) node.focus();
       };
@@ -11299,44 +11357,6 @@ body[data-ds-dark-theme] .bt-advisor { background:#1b1d22; color:#e4e9f1; border
         closeAddMenu();
         action.run();
       };
-
-      const onAddMenuKeyDown = (event) => {
-        if (event.key === 'Escape') {
-          event.preventDefault();
-          closeAddMenu();
-          return;
-        }
-        if (event.key === 'Tab') {
-          event.preventDefault();
-          closeAddMenu();
-          return;
-        }
-        if (event.key !== 'ArrowDown' && event.key !== 'ArrowUp') return;
-        if (typeof document === 'undefined') return;
-        const node = addMenuRef.current;
-        if (!node || typeof node.querySelectorAll !== 'function') return;
-        const items = Array.from(node.querySelectorAll('[role="menuitem"]:not([disabled])'));
-        if (!items.length) return;
-        event.preventDefault();
-        const current = items.indexOf(document.activeElement);
-        const next = event.key === 'ArrowDown' ? (current + 1) % items.length : (current - 1 + items.length) % items.length;
-        if (items[next] && typeof items[next].focus === 'function') items[next].focus();
-      };
-
-      React.useEffect(() => {
-        if (!active || !addMenuOpen) return undefined;
-        const node = addMenuRef.current;
-        const first = node && typeof node.querySelector === 'function'
-          ? node.querySelector('[role="menuitem"]:not([disabled])')
-          : null;
-        if (first && typeof first.focus === 'function') first.focus();
-        const onEscape = (event) => {
-          if (event.key !== 'Escape') return;
-          closeAddMenu();
-        };
-        document.addEventListener('keydown', onEscape);
-        return () => document.removeEventListener('keydown', onEscape);
-      }, [addMenuOpen, active]);
 
       const ensureSkills = (force) => {
         const groupId = group && group.groupId;
@@ -11513,40 +11533,9 @@ body[data-ds-dark-theme] .bt-advisor { background:#1b1d22; color:#e4e9f1; border
         const next = before + inserted + text.slice(caret);
         const start = before.length + (needsSpace ? 1 : 0);
         setText(next);
-        setAddMenuOpen(false);
+        addMenu.close();
         setPicker({ kind: 'mention', start, query: '', options: memberEntries });
         setPickerIndex(0);
-        const position = start + 1;
-        requestAnimationFrame(() => {
-          const target = textareaRef.current;
-          if (!target) return;
-          target.focus();
-          target.setSelectionRange(position, position);
-        });
-      };
-
-      const openSkillPicker = () => {
-        const node = textareaRef.current;
-        const caret = node ? node.selectionStart : text.length;
-        const before = text.slice(0, caret);
-        const needsSpace = before.length > 0 && !/\s$/.test(before);
-        const inserted = needsSpace ? ' /' : '/';
-        const next = before + inserted + text.slice(caret);
-        const start = before.length + (needsSpace ? 1 : 0);
-        const loaded = skillLoadedGroupRef.current === (group && group.groupId);
-        setText(next);
-        setAddMenuOpen(false);
-        setPicker({
-          kind: 'skill',
-          start,
-          query: '',
-          options: commandSkillOptions(loaded ? skillCatalogRef.current : [], '', start),
-          loading: skillLoadingRef.current || !loaded,
-          error: skillErrorRef.current,
-          reason: skillReasonRef.current,
-        });
-        setPickerIndex(0);
-        if (!loaded) void ensureSkills(false).then(refreshSkillPicker);
         const position = start + 1;
         requestAnimationFrame(() => {
           const target = textareaRef.current;
@@ -11614,7 +11603,7 @@ body[data-ds-dark-theme] .bt-advisor { background:#1b1d22; color:#e4e9f1; border
       };
 
       const chooseFiles = () => {
-        setAddMenuOpen(false);
+        addMenu.close();
         const node = fileInputRef.current;
         if (node && typeof node.click === 'function') node.click();
         else dispatch({ type: 'error', message: '当前浏览器不支持文件选择' });
@@ -11686,7 +11675,7 @@ body[data-ds-dark-theme] .bt-advisor { background:#1b1d22; color:#e4e9f1; border
             bindDraft(id);
             if (replyTargetRef.current?.messageId === snapshot.replyId) clearOldReply();
             setPicker(null);
-            setAddMenuOpen(false);
+            addMenu.close();
             onConversationStarted?.(result, snapshot.groupId);
           }
           dispatch({ type: 'flash', message: '已开始新会话' });
@@ -11732,7 +11721,7 @@ body[data-ds-dark-theme] .bt-advisor { background:#1b1d22; color:#e4e9f1; border
               setText(''); setMentions([]); setDraftAttachments([]);
               onClearReply?.();
             }
-            setPicker(null); setPickerIndex(0); setAddMenuOpen(false);
+            setPicker(null); setPickerIndex(0); addMenu.close();
             onSent?.();
           }
         } catch (error) { reportRequestError(error, snapshot.groupId); }
@@ -11777,7 +11766,7 @@ body[data-ds-dark-theme] .bt-advisor { background:#1b1d22; color:#e4e9f1; border
         }
         if (event.key === 'Escape') {
           setPicker(null);
-          setAddMenuOpen(false);
+          addMenu.close();
         }
       };
 
@@ -11805,14 +11794,6 @@ body[data-ds-dark-theme] .bt-advisor { background:#1b1d22; color:#e4e9f1; border
         disabled: workspaceLocked || sending || workspaceSaving,
         run: () => setProjectDialogOpen(true),
       });
-      addMenuAction('添加', {
-        key: 'skill',
-        label: '技能',
-        alias: 'skill',
-        description: '插入 /技能名，让 Bot 按 Skill 执行',
-        icon: 'skill',
-        run: openSkillPicker,
-      });
       if (!isDirect && memberEntries.length > 0) {
         addMenuAction('添加', {
           key: 'mention',
@@ -11835,34 +11816,12 @@ body[data-ds-dark-theme] .bt-advisor { background:#1b1d22; color:#e4e9f1; border
           },
         });
       }
-      if (typeof onExportMarkdown === 'function') {
+      const formats = exportFormats(onExportMarkdown, !isDirect && onExportHtml, !isDirect && onExportPdf);
+      if (formats.length) {
         addMenuAction('指令', {
-          key: 'export-markdown',
-          label: '导出 Markdown',
-          alias: 'export',
-          description: '将整个聊天导出为 Markdown（包含所有会话）',
-          icon: 'download',
-          run: onExportMarkdown,
-        });
-      }
-      if (!isDirect && typeof onExportHtml === 'function') {
-        addMenuAction('指令', {
-          key: 'export-html',
-          label: '导出 HTML',
-          alias: 'export-html',
-          description: '将整个聊天导出为 HTML（包含所有会话）',
-          icon: 'code',
-          run: onExportHtml,
-        });
-      }
-      if (!isDirect && typeof onExportPdf === 'function') {
-        addMenuAction('指令', {
-          key: 'export-pdf',
-          label: '导出 PDF',
-          alias: 'export-pdf',
-          description: '将整个聊天导出为 PDF（包含所有会话）',
-          icon: 'download',
-          run: onExportPdf,
+          key: 'export', label: isDirect ? '导出 Markdown' : '导出', alias: 'export',
+          description: isDirect ? '将整个聊天导出为 Markdown（包含所有会话）' : '包含所有会话',
+          icon: 'download', submenu: !isDirect, run: onExportMarkdown,
         });
       }
       if (typeof onOpenSettings === 'function') {
@@ -11876,11 +11835,9 @@ body[data-ds-dark-theme] .bt-advisor { background:#1b1d22; color:#e4e9f1; border
         });
       }
 
-      const hint = isDirect
-        ? 'Enter 发送 · Shift + Enter 换行 · / 选择指令或 Skill'
-        : running.length > 0
-          ? 'Enter 发送 · Shift + Enter 换行 · / 选择指令或 Skill'
-          : 'Enter 发送 · Shift + Enter 换行 · @ 提及成员 · / 选择指令或 Skill';
+      const hint = isDirect || running.length > 0
+        ? 'Enter 发送 · Shift + Enter 换行 · / 选择指令'
+        : 'Enter 发送 · Shift + Enter 换行 · @ 提及成员 · / 选择指令';
 
       const renderPicker = () => {
         if (!picker) return null;
@@ -12031,7 +11988,7 @@ body[data-ds-dark-theme] .bt-advisor { background:#1b1d22; color:#e4e9f1; border
         h(
           'div',
           { ref: shellRef, className: 'bt-composer', style: S.composerShell },
-          addMenuOpen
+          addMenu.open
             ? h(
                 React.Fragment,
                 null,
@@ -12039,14 +11996,12 @@ body[data-ds-dark-theme] .bt-advisor { background:#1b1d22; color:#e4e9f1; border
                 h(
                   'div',
                   {
-                    ref: addMenuRef,
+                    ...addMenu.panel,
                     className: 'bt-menu bt-add-menu',
                     style: S.addMenu,
-                    role: 'menu',
-                    'aria-label': '添加文件或执行指令',
-                    onKeyDown: onAddMenuKeyDown,
+                    'aria-label': addMenu.formats ? '导出格式' : '添加文件或执行指令',
                   },
-                  addMenuActions.map((item, index) => {
+                  addMenu.formats ? renderExportMenu(addMenu, formats) : addMenuActions.map((item, index) => {
                     const previous = addMenuActions[index - 1];
                     return h(
                       React.Fragment,
@@ -12069,12 +12024,13 @@ body[data-ds-dark-theme] .bt-advisor { background:#1b1d22; color:#e4e9f1; border
                           className: 'bt-add-menu-item',
                           style: { ...S.addMenuItem, ...(item.disabled ? { opacity: 0.5, cursor: 'not-allowed' } : {}) },
                           disabled: !!item.disabled,
-                          onClick: () => runAddMenuAction(item),
+                          ...(item.submenu ? addMenu.exportButton : { onClick: () => runAddMenuAction(item) }),
                         },
                         h('span', { style: S.addMenuIcon }, h(AddMenuGlyph, { name: item.icon, size: 14 })),
                         h('span', { style: S.addMenuName }, item.label),
                         h('span', { style: S.addMenuAlias }, item.alias),
                         h('span', { style: S.addMenuDesc }, item.description),
+                        item.submenu ? h(AddMenuGlyph, { name: 'next' }) : null,
                       ),
                     );
                   }),
@@ -12176,11 +12132,10 @@ body[data-ds-dark-theme] .bt-advisor { background:#1b1d22; color:#e4e9f1; border
                 style: S.addButton,
                 title: '添加文件或执行指令',
                 'aria-label': '添加文件或执行指令',
-                'aria-haspopup': 'menu',
-                'aria-expanded': addMenuOpen,
+                ...addMenu.trigger,
                 onClick: () => {
                   setPicker(null);
-                  setAddMenuOpen((open) => !open);
+                  addMenu.toggle();
                 },
               },
               h(
@@ -14105,6 +14060,7 @@ body[data-ds-dark-theme] .bt-advisor { background:#1b1d22; color:#e4e9f1; border
         historyReturnFocus.current = null;
       }, [sessionTarget, activeExecutionTarget]);
       const closeExecution = React.useCallback(() => setExecutionTarget(null), []);
+      const headerMenu = useChatMenu();
       // Log viewing stays read-only and independent of native main-panel navigation.
       const openBotHistory = (sessionId, onError, groupId = state.activeGroupId, botNameSnapshot) => {
         if (!sessionId || !groupId) {
@@ -14113,7 +14069,7 @@ body[data-ds-dark-theme] .bt-advisor { background:#1b1d22; color:#e4e9f1; border
         }
         const member = state.members.find(item => item.groupId === groupId && item.sessionId === sessionId);
         historyReturnFocus.current = typeof document !== 'undefined' ? document.activeElement : null;
-        setHeaderMenuOpen(false);
+        headerMenu.close();
         setMessageMenu(null);
         setMobileSidebarOpen(false);
         setSessionTarget({
@@ -14173,7 +14129,7 @@ body[data-ds-dark-theme] .bt-advisor { background:#1b1d22; color:#e4e9f1; border
       const conversations = state.conversationsByGroup?.[state.activeGroupId] || EMPTY_MESSAGES;
       const openConversationLogs = conversation => {
         if (!conversation || !activeGroup) return;
-        setHeaderMenuOpen(false);
+        headerMenu.close();
         setConversationLogTarget({ groupId: activeGroup.groupId, conversation });
       };
       React.useEffect(() => {
@@ -14219,7 +14175,6 @@ body[data-ds-dark-theme] .bt-advisor { background:#1b1d22; color:#e4e9f1; border
         setMessageMenu(current => current && isDeletedMessage(state, current.groupId, current.message.messageId) ? null : current);
         setExecutionTarget(current => current && isDeletedMessage(state, current.groupId, current.message.messageId) ? null : current);
       }, [state.deletedMessageIdsByGroup, state.activeGroupId]);
-      const [headerMenuOpen, setHeaderMenuOpen] = React.useState(false);
       const [showJump, setShowJump] = React.useState(false);
       const [newCount, setNewCount] = React.useState(0);
       const [unreadFromSeq, setUnreadFromSeq] = React.useState(null);
@@ -14265,21 +14220,12 @@ body[data-ds-dark-theme] .bt-advisor { background:#1b1d22; color:#e4e9f1; border
         setReplyTarget(null);
         setMessageMenu(null);
         setExecutionTarget(current => current?.groupId === state.activeGroupId ? current : null);
-        setHeaderMenuOpen(false);
+        headerMenu.close();
         setShowJump(false);
         setNewCount(0);
         setUnreadFromSeq(null);
         scrollStateRef.current.groupId = null;
       }, [state.activeGroupId]);
-
-      React.useEffect(() => {
-        if (!headerMenuOpen) return undefined;
-        const onKeyDown = (event) => {
-          if (event.key === 'Escape') setHeaderMenuOpen(false);
-        };
-        window.addEventListener('keydown', onKeyDown);
-        return () => window.removeEventListener('keydown', onKeyDown);
-      }, [headerMenuOpen]);
 
       React.useEffect(() => {
         if (!replyTarget || !scrollStateRef.current.stick) return undefined;
@@ -14384,7 +14330,7 @@ body[data-ds-dark-theme] .bt-advisor { background:#1b1d22; color:#e4e9f1; border
         }
         event.preventDefault();
         event.stopPropagation();
-        setHeaderMenuOpen(false);
+        headerMenu.close();
         const rect = event.currentTarget && typeof event.currentTarget.getBoundingClientRect === 'function'
           ? event.currentTarget.getBoundingClientRect()
           : null;
@@ -14882,77 +14828,73 @@ body[data-ds-dark-theme] .bt-advisor { background:#1b1d22; color:#e4e9f1; border
                             type: 'button',
                             className: 'bt-icon-btn',
                             style: S.headerIconBtn,
-                            onClick: () => setHeaderMenuOpen((open) => !open),
+                            onClick: headerMenu.toggle,
                             title: activeIsDirect ? '更多单聊操作' : '更多群操作',
                             'aria-label': activeIsDirect ? '更多单聊操作' : '更多群操作',
-                            'aria-expanded': headerMenuOpen,
+                            ...headerMenu.trigger,
                           },
                           '···',
                         ),
-                        headerMenuOpen
+                        headerMenu.open
                           ? h(
                               React.Fragment,
                               null,
-                              h('div', { className: 'bt-menu-backdrop', onClick: () => setHeaderMenuOpen(false) }),
+                              h('div', { className: 'bt-menu-backdrop', onClick: headerMenu.close }),
                               h(
                                 'div',
-                                { className: 'bt-menu', style: S.headerMenu, role: 'menu' },
-                                 menuItem('新建会话', () => { setHeaderMenuOpen(false); void conversationControlRef.current?.startConversation('menu'); }, false,
-                                   !!conversationBlockReason(activeGroup, state.capabilities), conversationBlockReason(activeGroup, state.capabilities) || conversationActivityHint(activeGroup) || uiT(activeIsDirect ? '开始新的对话上下文，历史仍可查看' : '为本群全部成员开始新会话')),
-                                 currentConversationId(activeGroup) ? menuItem(members.some(member => currentMemberSession(member, activeGroup)) ? '本会话日志' : '本会话尚无日志', () => openConversationLogs(activeGroup.currentConversation)) : null,
-                                 activeGroup.currentConversation?.previousConversationId ? menuItem('上一会话日志', () => {
-                                   const previous = conversations.find(item => item.conversationId === activeGroup.currentConversation.previousConversationId);
-                                   openConversationLogs(previous || { conversationId: activeGroup.currentConversation.previousConversationId, ordinal: activeGroup.currentConversation.ordinal - 1 });
-                                 }) : null,
-                                activeIsDirect
-                                  ? menuItem('编辑 Bot', () => {
-                                      setHeaderMenuOpen(false);
-                                      if (activeDirectBot) openBotEdit(activeDirectBot);
-                                    })
-                                  : menuItem('添加成员', () => {
-                                      setHeaderMenuOpen(false);
-                                      openMemberAdd();
-                                    }),
-                                activeIsDirect
-                                  ? currentConversationId(activeGroup) ? null : menuItem('查看日志', () => {
-                                      setHeaderMenuOpen(false);
-                                      if (activeDirectMember) {
-                                        openBotHistory(activeDirectMember.sessionId, (message) => dispatch({ type: 'error', message }));
-                                      } else {
-                                        dispatch({ type: 'error', message: '这个单聊的成员已不存在' });
-                                      }
-                                    })
-                                  : menuItem('编辑群信息', () => {
-                                      setHeaderMenuOpen(false);
-                                      openGroupEdit(activeGroup);
-                                    }),
-                                h('div', { style: S.menuDivider }),
-                                menuItem('导出 Markdown', () => {
-                                  setHeaderMenuOpen(false);
-                                  void exportMarkdown();
-                                }),
-                                activeIsDirect
-                                  ? null
-                                  : menuItem('导出 HTML', () => {
-                                      setHeaderMenuOpen(false);
-                                      void exportHtml();
-                                    }),
-                                activeIsDirect ? null : menuItem('导出 PDF', () => {
-                                  setHeaderMenuOpen(false);
-                                  void exportPdf();
-                                }),
-                                activeIsDirect
-                                  ? null
+                                { className: 'bt-menu', style: S.headerMenu, ...headerMenu.panel,
+                                  'aria-label': headerMenu.formats ? '导出格式' : activeIsDirect ? '更多单聊操作' : '更多群操作' },
+                                headerMenu.formats
+                                  ? renderExportMenu(headerMenu, exportFormats(exportMarkdown, exportHtml, exportPdf))
                                   : h(React.Fragment, null,
-                                      h('div', { style: S.menuDivider }),
-                                      menuItem(
-                                        '删除群',
-                                        () => {
-                                          setHeaderMenuOpen(false);
-                                          void deleteActiveGroup();
-                                        },
-                                        true,
-                                      ),
+                                     menuItem('新建会话', () => { headerMenu.close(); void conversationControlRef.current?.startConversation('menu'); }, false,
+                                       !!conversationBlockReason(activeGroup, state.capabilities), conversationBlockReason(activeGroup, state.capabilities) || conversationActivityHint(activeGroup) || uiT(activeIsDirect ? '开始新的对话上下文，历史仍可查看' : '为本群全部成员开始新会话')),
+                                     currentConversationId(activeGroup) ? menuItem(members.some(member => currentMemberSession(member, activeGroup)) ? '本会话日志' : '本会话尚无日志', () => openConversationLogs(activeGroup.currentConversation)) : null,
+                                     activeGroup.currentConversation?.previousConversationId ? menuItem('上一会话日志', () => {
+                                       const previous = conversations.find(item => item.conversationId === activeGroup.currentConversation.previousConversationId);
+                                       openConversationLogs(previous || { conversationId: activeGroup.currentConversation.previousConversationId, ordinal: activeGroup.currentConversation.ordinal - 1 });
+                                     }) : null,
+                                    activeIsDirect
+                                      ? menuItem('编辑 Bot', () => {
+                                          headerMenu.close();
+                                          if (activeDirectBot) openBotEdit(activeDirectBot);
+                                        })
+                                      : menuItem('添加成员', () => {
+                                          headerMenu.close();
+                                          openMemberAdd();
+                                        }),
+                                    activeIsDirect
+                                      ? currentConversationId(activeGroup) ? null : menuItem('查看日志', () => {
+                                          headerMenu.close();
+                                          if (activeDirectMember) {
+                                            openBotHistory(activeDirectMember.sessionId, (message) => dispatch({ type: 'error', message }));
+                                          } else {
+                                            dispatch({ type: 'error', message: '这个单聊的成员已不存在' });
+                                          }
+                                        })
+                                      : menuItem('编辑群信息', () => {
+                                          headerMenu.close();
+                                          openGroupEdit(activeGroup);
+                                        }),
+                                    h('div', { style: S.menuDivider }),
+                                    activeIsDirect
+                                      ? menuItem('导出 Markdown', () => { headerMenu.dismiss(); void exportMarkdown(); })
+                                      : h('button', { type: 'button', role: 'menuitem', className: 'bt-menu-item',
+                                          style: { ...S.menuItem, justifyContent: 'space-between' }, ...headerMenu.exportButton },
+                                          '导出', h(AddMenuGlyph, { name: 'next' })),
+                                    activeIsDirect
+                                      ? null
+                                      : h(React.Fragment, null,
+                                          h('div', { style: S.menuDivider }),
+                                          menuItem(
+                                            '删除群',
+                                            () => {
+                                              headerMenu.close();
+                                              void deleteActiveGroup();
+                                            },
+                                            true,
+                                          ),
+                                        ),
                                     ),
                               ),
                             )

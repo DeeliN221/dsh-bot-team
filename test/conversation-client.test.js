@@ -319,6 +319,27 @@ test('review and discussion forms opened before a remote new cannot start old wo
   assert.equal(requests.length, 0);
 });
 
+test('header groups export formats behind one action and keeps direct Markdown export', () => {
+  for (const kind of ['direct', 'group']) {
+    const state = fixture(loadClient());
+    state.groups[0] = { ...group(), kind, botId: 'b1' };
+    const local = loadClient({ state });
+    const render = () => local.render(local.BotTeamPage);
+    walk(render()).find(node => node.props?.title === (kind === 'direct' ? '更多单聊操作' : '更多群操作')).props.onClick();
+    const main = render();
+    assert.equal(!!button(main, '导出 Markdown'), kind === 'direct');
+    assert.equal(!!button(main, '导出'), kind === 'group');
+    assert.doesNotMatch(text(main), /导出 HTML|导出 PDF/);
+    if (kind === 'direct') continue;
+    button(main, '导出').props.onClick();
+    const submenu = walk(render()).find(node => node.props['aria-label'] === '导出格式');
+    for (const label of ['Markdown', 'HTML', 'PDF']) assert.ok(button(submenu, label));
+    assert.ok(!button(submenu, '删除群'));
+    submenu.props.onKeyDown({ key: 'Escape', preventDefault: noop, stopPropagation: noop });
+    assert.ok(button(render(), '导出'));
+  }
+});
+
 test('header new and plus new share the same controller in direct and group chats', () => {
   for (const kind of ['direct', 'group']) {
     const base = loadClient(), state = fixture(base); state.groups[0] = { ...group(2), kind, botId: 'b1' };
