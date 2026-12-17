@@ -1401,7 +1401,6 @@ window.__ModuleLoader__.load({
       "[消息]": "[Message]",
       "」超过 32 MB，已跳过": "」 exceeds 32 MB and was skipped",
       "」上传失败：": "” upload failed: ",
-      "@ 提及": "@ mention",
       "↑↓ 选择 · Enter 插入 · Esc 关闭": "↑↓ to select · Enter to insert · Esc to close",
       "↑↓ 选择 · Enter 确认": "↑↓ to select · Enter to confirm",
       "+ 添加": "+ Add",
@@ -1444,7 +1443,6 @@ window.__ModuleLoader__.load({
       "集群": "AI swarm",
       "社区": "Community",
       "插件说明、版本号与开发者信息。": "Plugin description, version, and developer information.",
-      "插入 @ 提及": "Insert @ mention",
       "插入模板": "Insert template",
       "查看 Bot 会话": "View Bot conversation",
       "查看会话": "View conversation",
@@ -1692,7 +1690,6 @@ window.__ModuleLoader__.load({
       "系统": "System",
       "下一轮回复生效": "Takes effect on the next reply",
       "下移": "Move down",
-      "先在右侧成员面板添加 Bot，再 @ 它们": "Add Bots in the members panel on the right, then @ mention them",
       "先在右侧成员面板添加一个 Bot，再用 @ 提及它开始对话。": "Add a Bot in the members panel on the right, then @ mention it to start a conversation.",
       "显示名": "Display name",
       "签名": "Signature",
@@ -5604,9 +5601,6 @@ button.bt-discussion-tip:hover .bt-discussion-tip-text { color: var(--bt-text-2)
 .bt-root .bt-composer-foot .bt-tool-danger:focus-visible::after { left: auto; right: 0; }
 .bt-root .bt-composer-foot .bt-tool-danger, .bt-root .bt-composer-foot .bt-send-btn { margin-left: auto; }
 .bt-root .bt-composer-foot .bt-tool-danger + .bt-send-btn { margin-left: 2px; }
-.bt-root .bt-project-workspace { max-width: min(38%, 240px); }
-.bt-root .bt-project-workspace svg { flex: none; }
-.bt-root .bt-project-name { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 .bt-root .bt-chat-help { display: grid; grid-template-columns: 1fr auto; align-items: center; gap: 14px 12px; }
 .bt-root .bt-chat-help kbd { justify-self: end; background: var(--bt-bg-subtle); border: 1px solid var(--bt-border); border-radius: 5px; padding: 3px 7px; font: inherit; font-size: 12px; }
 .bt-root .bt-tool-btn.bt-tool-danger:hover { background: var(--bt-danger-bg) !important; }
@@ -5822,7 +5816,6 @@ button.bt-discussion-tip:hover .bt-discussion-tip-text { color: var(--bt-text-2)
   .bt-root .bt-composer > .bt-reply-bar,
   .bt-root .bt-composer > .bt-draft-attachments,
   .bt-root .bt-composer > .bt-draft-conversation-warning { flex: 0 0 100% !important; order: 0 !important; }
-  .bt-root .bt-project-name { display: none !important; }
   .bt-root .bt-composer-input {
     order: 2 !important;
     flex: 1 1 0 !important;
@@ -5857,9 +5850,6 @@ button.bt-discussion-tip:hover .bt-discussion-tip-text { color: var(--bt-text-2)
   .bt-root .bt-add-menu-item { min-height: 44px; }
   .bt-root .bt-project-dialog .bt-modal-footer { flex-wrap: wrap; padding: 12px !important; }
   .bt-root .bt-project-dialog .bt-modal-footer button { min-height: 40px; }
-}
-@media (max-width: 359px) {
-  .bt-root .bt-composer .bt-composer-input { order: 0 !important; flex-basis: 100% !important; }
 }
 `;
 
@@ -10387,7 +10377,6 @@ body[data-ds-dark-theme] .bt-advisor { background:#1b1d22; color:#e4e9f1; border
         back: [h('path', { key: 'p', d: 'm12 5-5 5 5 5' })],
         next: [h('path', { key: 'p', d: 'm8 5 5 5-5 5' })],
         folder: [h('path', { key: 'p', d: 'M2.5 5a1.5 1.5 0 0 1 1.5-1.5h4l2 2h6A1.5 1.5 0 0 1 17.5 7v8a1.5 1.5 0 0 1-1.5 1.5H4A1.5 1.5 0 0 1 2.5 15Z' })],
-        mention: [h('circle', { key: 'c', cx: 10, cy: 10, r: 3.3 }), h('path', { key: 'p', d: 'M13.3 6.7v4.5c0 3.4 4.7 2.6 4.7-1.2a8 8 0 1 0-3.7 6.75' })],
         stop: [h('rect', { key: 'r', x: 4, y: 4, width: 12, height: 12, rx: 2, stroke: 'none', fill: 'currentColor' })],
       };
       return h(
@@ -11479,32 +11468,6 @@ body[data-ds-dark-theme] .bt-advisor { background:#1b1d22; color:#e4e9f1; border
         });
       };
 
-      const openMentionPicker = () => {
-        if (isDirect) return;
-        if (memberEntries.length === 0) {
-          dispatch({ type: 'flash', message: '先在右侧成员面板添加 Bot，再 @ 它们' });
-          return;
-        }
-        const node = textareaRef.current;
-        const caret = node ? node.selectionStart : text.length;
-        const before = text.slice(0, caret);
-        const needsSpace = before.length > 0 && !/\s$/.test(before);
-        const inserted = needsSpace ? ' @' : '@';
-        const next = before + inserted + text.slice(caret);
-        const start = before.length + (needsSpace ? 1 : 0);
-        setText(next);
-        addMenu.close();
-        setPicker({ kind: 'mention', start, query: '', options: memberEntries });
-        setPickerIndex(0);
-        const position = start + 1;
-        requestAnimationFrame(() => {
-          const target = textareaRef.current;
-          if (!target) return;
-          target.focus();
-          target.setSelectionRange(position, position);
-        });
-      };
-
       const uploadFile = async (file) => {
         const groupId = group && group.groupId;
         const itemId = 'file-' + Date.now().toString(36) + '-' + Math.random().toString(36).slice(2, 8);
@@ -11569,9 +11532,8 @@ body[data-ds-dark-theme] .bt-advisor { background:#1b1d22; color:#e4e9f1; border
         else dispatch({ type: 'error', message: '当前浏览器不支持文件选择' });
       };
 
-      const openProject = (fromMenu) => {
-        if (fromMenu) addMenu.dismiss();
-        else addMenu.close();
+      const openProject = () => {
+        addMenu.dismiss();
         setPicker(null);
         setProjectDialog({ groupId: group.groupId, conversationId });
       };
@@ -11579,12 +11541,6 @@ body[data-ds-dark-theme] .bt-advisor { background:#1b1d22; color:#e4e9f1; border
         dispatch({ type: 'sse', frame: { type: 'group.updated', group: updated } });
         if (projectDialogRef.current !== projectDialog) return;
         setProjectDialog(null);
-        // The old trigger disappears on removal. Return focus after the dialog trap releases.
-        if (!updated.projectWorkspaceCwd && addMenu.trigger.ref.current) {
-          requestAnimationFrame(() => {
-            if (groupIdRef.current === updated.groupId && !projectDialogRef.current) addMenu.trigger.ref.current?.focus();
-          });
-        }
         onSent && onSent();
       };
 
@@ -11734,7 +11690,7 @@ body[data-ds-dark-theme] .bt-advisor { background:#1b1d22; color:#e4e9f1; border
 
       const running = members.filter((member) => state.statusByMember[member.membershipId] === 'running');
       const replyName = replyTarget ? displayNameOf(replyTarget, bots, userProfile) : '';
-      const folderDisabled = workspaceLocked || sending || workspaceSaving;
+      const folderDisabled = workspaceSaving || (!projectCwd && (workspaceLocked || sending));
       const projectName = projectCwd && (projectCwd.split(/[\\/]/).filter(Boolean).pop() || projectCwd);
       const stopLabel = running.length > 1 ? '停止全部回复' : '停止回复';
 
@@ -11907,11 +11863,12 @@ body[data-ds-dark-theme] .bt-advisor { background:#1b1d22; color:#e4e9f1; border
                   h('button', {
                     type: 'button', role: 'menuitem', className: 'bt-add-menu-item',
                     style: folderDisabled ? { ...S.addMenuItem, cursor: 'not-allowed', opacity: 1, color: 'var(--bt-text-3)' } : S.addMenuItem,
-                    disabled: folderDisabled, 'aria-label': '文件夹',
-                    title: workspaceLocked ? '任务结束后可切换项目文件夹' : '引入项目，Bot 可在目录中检索和处理任务',
-                    onClick: () => openProject(true),
+                    disabled: folderDisabled, 'aria-label': '文件夹', 'aria-haspopup': 'dialog',
+                    title: projectCwd || (workspaceLocked ? '任务结束后可切换项目文件夹' : '引入项目，Bot 可在目录中检索和处理任务'),
+                    rawTitle: !!projectCwd, onClick: openProject,
                   }, h(AddMenuGlyph, { name: 'folder', size: 18 }), '文件夹',
-                    workspaceLocked ? h('span', { style: { ...S.addMenuDesc, color: 'var(--bt-text-2)' } }, '任务进行中') : null),
+                    projectName ? h('span', { style: S.addMenuDesc, raw: true }, projectName)
+                      : workspaceLocked ? h('span', { style: { ...S.addMenuDesc, color: 'var(--bt-text-2)' } }, '任务进行中') : null),
                 ),
               )
             : null,
@@ -12022,15 +11979,6 @@ body[data-ds-dark-theme] .bt-advisor { background:#1b1d22; color:#e4e9f1; border
               tabIndex: -1,
               'aria-hidden': true,
             }),
-            !isDirect ? h('button', {
-              type: 'button', className: 'bt-tool-btn bt-mention-btn', style: S.toolButton,
-              onClick: openMentionPicker, title: '插入 @ 提及', 'aria-label': '插入 @ 提及',
-            }, h(AddMenuGlyph, { name: 'mention', size: 20 })) : null,
-            projectCwd ? h('button', {
-              type: 'button', className: 'bt-tool-btn bt-project-workspace', style: S.toolButton,
-              title: projectCwd, rawTitle: true, 'aria-label': uiT('当前项目') + ' ' + projectName, 'aria-haspopup': 'dialog',
-              disabled: workspaceSaving, onClick: () => openProject(false),
-            }, h(AddMenuGlyph, { name: 'folder', size: 19 }), h('span', { className: 'bt-project-name', raw: true }, projectName)) : null,
             running.length > 0
               ? h(
                   'button',

@@ -351,7 +351,7 @@ test('the composer switches to direct-chat copy and drops the @ picker', () => {
   assert.equal(groupInput.props['aria-label'], '群聊消息输入框');
   assert.equal(groupInput.props.placeholder, '输入消息…');
   assert.doesNotMatch(text(groupComposer), /@ 提及|Enter 发送/);
-  assert.ok(walk(groupComposer).some(node => node.props?.['aria-label'] === '插入 @ 提及'));
+  assert.deepEqual(walk(groupComposer).filter(node => node.type === 'button').map(node => node.props['aria-label'] || text(node)), ['添加附件', '发送']);
 });
 
 test('the direct-chat page header and right rail use bot identity, not member management', () => {

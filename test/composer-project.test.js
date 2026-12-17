@@ -14,6 +14,13 @@ const button = (tree, label) => {
 const input = tree => walk(tree).find(node => node.type === 'input' && node.props.className === 'bt-project-path');
 const composerProps = (overrides = {}) => ({ state: { statusByMember: {} }, dispatch: noop, group, members: [], bots: [], ...overrides });
 
+function folderItem(client, options) {
+  const render = () => walk(client.render(client.Composer, options));
+  const plus = render().find(node => node.props?.className === 'bt-add-btn');
+  if (!plus.props['aria-expanded']) plus.props.onClick();
+  return render().find(node => node.props?.role === 'menuitem' && node.props['aria-label'] === '文件夹');
+}
+
 function applyContext(client, uiWorkspace) {
   client.apply({
     uiWorkspace, remote: {}, effect() {},
@@ -134,10 +141,11 @@ test('project removal updates only its conversation and disables sending while p
   let options = composerProps({ group: selected, dispatch: frame => frames.push(plain(frame)) });
   let tree = client.render(client.Composer, options);
   assert.doesNotMatch(text(tree), /当前项目|\/project/);
-  assert.equal(button(tree, 'project').props.title, '/project');
+  assert.deepEqual(walk(tree).filter(node => node.type === 'button').map(node => node.props['aria-label'] || text(node)), ['添加附件', '发送']);
   walk(tree).find(node => node.type === 'textarea').props.onChange({ target: { value: 'search this project', selectionStart: 19 } });
-  tree = client.render(client.Composer, options);
-  button(tree, 'project').props.onClick();
+  const folder = folderItem(client, options);
+  assert.equal(folder.props.title, '/project');
+  folder.props.onClick();
   const dialog = walk(client.render(client.Composer, options)).find(node => node.type === client.ProjectWorkspaceDialog);
   const body = modal.render(modal.ProjectWorkspaceDialog, dialog.props);
   button(body, '移除项目').props.onClick();
@@ -165,8 +173,9 @@ test('running and queued work prevents project changes; an existing project rema
       members: [{ membershipId: 'm1', botId: 'b1' }],
       state: { statusByMember: { m1: status } },
     });
-    let tree = client.render(client.Composer, options);
-    button(tree, 'project').props.onClick();
+    const current = folderItem(client, options);
+    assert.equal(current.props.disabled, false);
+    current.props.onClick();
     const dialog = walk(client.render(client.Composer, options)).find(node => node.type === client.ProjectWorkspaceDialog);
     const modal = loadClient();
     const body = modal.render(modal.ProjectWorkspaceDialog, dialog.props);
@@ -175,9 +184,7 @@ test('running and queued work prevents project changes; an existing project rema
     assert.equal(input(body), undefined);
     assert.doesNotMatch(text(body), /选择文件夹|移除项目/);
     dialog.props.onClose();
-    walk(tree).find(node => node.props?.className === 'bt-add-btn').props.onClick();
-    tree = client.render(client.Composer, options);
-    const folder = walk(tree).find(node => node.props?.role === 'menuitem' && node.props['aria-label'] === '文件夹');
+    const folder = folderItem(client, { ...options, group });
     assert.equal(folder.props.disabled, true);
     assert.match(text(folder), /任务进行中/);
   }
@@ -200,14 +207,15 @@ test('project dialogs belong to the chat and conversation that opened them', () 
   const selected = { ...group, projectWorkspaceCwd: '/path/project' };
   const render = chat => client.render(client.Composer, composerProps({ group: chat }));
   const dialog = chat => walk(render(chat)).find(node => node.type === client.ProjectWorkspaceDialog);
-  button(render(selected), 'project').props.onClick();
+  const folder = () => folderItem(client, composerProps({ group: selected }));
+  folder().props.onClick();
   const first = dialog(selected);
   assert.ok(first);
   first.props.onSavingChange(true);
   assert.equal(dialog({ ...selected, groupId: 'other' }), undefined);
-  assert.equal(button(render(selected), 'project').props.disabled, true);
+  assert.equal(folder().props.disabled, true);
   first.props.onSavingChange(false);
-  button(render(selected), 'project').props.onClick();
+  folder().props.onClick();
   const second = dialog(selected);
   assert.ok(second);
   first.props.onSaved(selected);
