@@ -1330,9 +1330,15 @@ window.__ModuleLoader__.load({
       "导出范围：整个聊天，包含所有会话分段": "Export scope: entire chat, including all conversation segments",
       "导出不完整：已达到 50 页读取上限或历史分页中断，更早内容可能未包含。": "Incomplete export: the 50-page retrieval limit was reached or history pagination stopped. Earlier content may be missing.",
       "选择指令或 Skill": "Choose a command or Skill",
+      "使用帮助": "Chat help",
+      "发送消息": "Send message",
+      "换行": "New line",
+      "提及成员": "Mention a member",
+      "停止回复": "Stop replying",
+      "停止全部回复": "Stop all replies",
+      "移除项目": "Remove project",
+      "移除后恢复默认工作目录，项目文件会保留。": "Removing the project restores the default working directory and keeps your files.",
       "↑↓ 选择 · Enter 补全 · Tab 补全 · /new 再次 Enter 执行": "↑↓ choose · Enter/Tab complete · Enter again to run /new",
-      "Enter 发送 · Shift + Enter 换行 · / 选择指令": "Enter send · Shift + Enter newline · / choose a command",
-      "Enter 发送 · Shift + Enter 换行 · @ 提及成员 · / 选择指令": "Enter send · Shift + Enter newline · @ mention · / choose a command",
       "历史引用只包含所选消息，不会带入其他历史内容": "This quote includes only the selected message, without surrounding history",
       "开始使用": "Get started",
       "选择一个单聊或群聊开始对话": "Select a direct or group chat to start a conversation",
@@ -1385,7 +1391,6 @@ window.__ModuleLoader__.load({
       " [代码] ": " [code] ",
       " [图片] ": " [image] ",
       " 发消息…": " a message…",
-      " 个 Bot 正在回复 · 停止": " bots replying · Stop",
       " 个文件": " files per message",
       " 轮": " ",
       "- 附件：": "- Attachment: ",
@@ -1631,7 +1636,7 @@ window.__ModuleLoader__.load({
       "收起右侧面板": "Collapse right panel",
       "输出 Token": "Output tokens",
       "输入 Token": "Input tokens",
-      "输入消息，@ 成员派活…": "Type a message, @ a member to assign work…",
+      "输入消息…": "Type a message…",
       "数据存储": "Data storage",
       "Bot 会话": "Bot sessions",
       "使用真实的 DSH session。": "Uses real DSH sessions.",
@@ -1817,8 +1822,6 @@ window.__ModuleLoader__.load({
       "Host 未返回版本检测信息。请重启 DSH 后重试。": "The Host returned no update information. Restart DSH and try again.",
       "版本检测接口尚未加载。请完全退出并重新启动 DSH。": "The update API is not loaded yet. Fully quit and restart DSH.",
       "BOT.md 人格": "BOT.md persona",
-      "Enter 发送 · Shift + Enter 换行 · @ 提及成员 · / 选择 Skill": "Enter to send · Shift + Enter for a new line · @ to mention members · / to select a Skill",
-      "Enter 发送 · Shift + Enter 换行 · / 选择 Skill": "Enter to send · Shift + Enter for a new line · / to select a Skill",
       "Host 仍是旧版本：重启 DSH（或重新启用 Bot Team）后，单聊与分组才会生效。": "The Host is still on an old version: restart DSH (or re-enable Bot Team) for direct chats and folders to take effect.",
       "Host 未返回附件引用": "Host did not return an attachment reference",
       "文件夹": "Folder",
@@ -1837,7 +1840,6 @@ window.__ModuleLoader__.load({
       "正在选择…": "Choosing…",
       "引入项目": "Add project",
       "正在引入…": "Adding project…",
-      "引入后对当前聊天持续生效。可在输入框更换或移除项目；移除会恢复默认工作目录，项目文件保留。": "This project stays active for this chat. Change or remove it in the composer; removing restores the default working directory and keeps your project files.",
       "目录选择器不可用，请填写文件夹的绝对路径。": "The folder picker is unavailable. Enter the absolute folder path.",
       "无法打开目录选择器，请填写路径：{error}": "Cannot open the folder picker. Enter a path: {error}",
       "Host 未返回项目工作目录": "The Host did not return the project working directory",
@@ -1874,7 +1876,6 @@ window.__ModuleLoader__.load({
       "第 {round} 轮": "Round {round}",
       "第 {current}/{total} 轮": "Round {current}/{total}",
       "{count} 个回复中": "{count} replying",
-      "{count} 个 Bot 正在回复 · 停止": "{count} bots replying · Stop",
       "给 {title} 发消息…": "Send {title} a message…",
       "回复 {name}": "Reply to {name}",
       "{count} 个文件": "{count} files",
@@ -1963,7 +1964,6 @@ window.__ModuleLoader__.load({
       "1 位成员": "1 member",
       "1 个 Bot": "1 bot",
       "1 人": "1 member",
-      "1 个 Bot 正在回复 · 停止": "1 bot replying · Stop",
       "单条新消息": " new message",
       "{count} 个 Bot": "{count} bots"
     };
@@ -3191,7 +3191,6 @@ window.__ModuleLoader__.load({
         gap: 12,
       },
       chatTitle: { fontWeight: 600, fontSize: 15 },
-      chatTopic: { fontSize: 12, color: 'var(--dsw-alias-label-tertiary, #8a8f98)', marginTop: 2 },
       timeline: { flex: 1, overflow: 'auto', padding: '16px 18px 8px', minHeight: 0 },
       right: {
         width: 260,
@@ -3485,7 +3484,6 @@ window.__ModuleLoader__.load({
         zIndex: 5,
       },
       chatTitle: { fontWeight: 600, fontSize: 15.5, letterSpacing: '-0.01em', color: 'var(--bt-text-strong)' },
-      chatTopic: { fontSize: 12, color: 'var(--bt-text-3)', marginTop: 3 },
       timeline: { flex: 1, overflow: 'auto', padding: '20px 22px 12px', minHeight: 0 },
       right: { ...S.right, width: 280, background: 'var(--bt-bg-soft)', borderLeft: '1px solid var(--bt-border)' },
       rightHeader: {
@@ -3993,32 +3991,24 @@ window.__ModuleLoader__.load({
       },
       chatHeader: {
         ...S.chatHeader,
-        padding: '11px 18px',
-        minHeight: 64,
-        background: 'var(--bt-surface)',
-        borderBottom: '1px solid var(--bt-border)',
-        boxShadow: '0 1px 2px rgba(16,24,40,0.03)',
+        padding: '9px 18px',
+        boxSizing: 'border-box',
+        minHeight: 56,
         zIndex: 20,
         flex: '0 0 auto',
       },
       chatTitleRow: { display: 'flex', alignItems: 'center', gap: 8, minWidth: 0 },
       chatTitle: { fontWeight: 650, fontSize: 15.5, letterSpacing: '-0.01em', color: 'var(--bt-text-strong)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' },
-      chatTopic: { fontSize: 11.5, color: 'var(--bt-text-3)', marginTop: 4, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' },
       headerLive: {
         display: 'inline-flex',
         alignItems: 'center',
         gap: 5,
-        height: 20,
-        padding: '0 8px',
-        borderRadius: 999,
-        background: '#ecfdf3',
-        border: '1px solid #bbf7d0',
-        color: '#15803d',
-        fontSize: 10.5,
-        fontWeight: 600,
+        color: 'light-dark(#13703c, #78dba1)',
+        fontSize: 12,
+        fontWeight: 500,
         flex: '0 0 auto',
       },
-      headerLiveDot: { width: 5, height: 5, borderRadius: '50%', background: '#22c55e' },
+      headerLiveDot: { width: 5, height: 5, borderRadius: '50%', background: 'currentColor' },
       headerActions: { display: 'flex', alignItems: 'center', gap: 8, flex: '0 0 auto' },
       headerBtn: {
         display: 'inline-flex',
@@ -4240,32 +4230,31 @@ window.__ModuleLoader__.load({
       composerFoot: {
         display: 'flex',
         alignItems: 'center',
-        gap: 8,
-        padding: '2px 8px 8px 10px',
-        flexWrap: 'wrap',
+        gap: 4,
+        padding: '2px 8px 8px',
       },
-      composerHint: { flex: 1, minWidth: 160, fontSize: 10.5, color: 'var(--bt-text-3)', lineHeight: 1.5 },
       toolButton: {
         display: 'inline-flex',
         alignItems: 'center',
-        gap: 4,
-        height: 26,
-        padding: '0 8px',
-        borderRadius: 6,
-        border: '1px solid transparent',
+        justifyContent: 'center',
+        gap: 6,
+        minWidth: 34,
+        height: 34,
+        padding: '0 7px',
+        borderRadius: 8,
+        border: 0,
         background: 'transparent',
-        color: 'var(--bt-text-3)',
-        fontSize: 11,
-        fontWeight: 500,
+        color: 'var(--bt-text-2)',
+        fontSize: 12,
         cursor: 'pointer',
       },
-      toolDanger: { color: 'var(--bt-danger-text)' },
+      toolDanger: { color: 'var(--bt-danger-text)', border: '1px solid var(--bt-border)', borderRadius: '50%' },
       sendButton: {
-        height: 30,
+        height: 34,
         padding: '0 16px',
         borderRadius: 8,
         border: '1px solid #2f63e8',
-        background: '#3370ff',
+        background: '#2860da',
         color: '#ffffff',
         fontSize: 12.5,
         fontWeight: 600,
@@ -4450,20 +4439,6 @@ window.__ModuleLoader__.load({
     });
 
     Object.assign(S, {
-      addButton: {
-        width: 30,
-        height: 30,
-        padding: 0,
-        borderRadius: 999,
-        border: '1px solid var(--bt-border)',
-        background: 'var(--bt-surface)',
-        color: 'var(--bt-text-2)',
-        display: 'inline-flex',
-        alignItems: 'center',
-        justifyContent: 'center',
-        cursor: 'pointer',
-        flex: '0 0 auto',
-      },
       addMenu: {
         position: 'absolute',
         left: 0,
@@ -5600,14 +5575,30 @@ button.bt-discussion-tip:hover .bt-discussion-tip-text { color: var(--bt-text-2)
   border-color: transparent !important;
   box-shadow: none !important;
 }
-.bt-root .bt-composer textarea::placeholder { color: var(--bt-text-3); }
+.bt-root .bt-composer textarea::placeholder { color: light-dark(#687180, #a9b1bd); opacity: 1; }
 .bt-root .bt-send-btn:disabled {
   background: var(--bt-bg-subtle) !important;
   border-color: var(--bt-border) !important;
-  color: var(--bt-text-3) !important;
+  color: var(--bt-text-2) !important;
+  opacity: .8;
   box-shadow: none !important;
 }
 .bt-root .bt-tool-btn:hover { background: var(--bt-hover) !important; filter: none; }
+.bt-root .bt-composer-foot button:focus-visible, .bt-root .bt-chat-header button:focus-visible { outline: 2px solid var(--bt-accent); outline-offset: 1px; }
+.bt-root .bt-composer-foot button[aria-label] { position: relative; }
+.bt-root .bt-composer-foot button[aria-label]:focus-visible::after {
+  content: attr(aria-label); position: absolute; bottom: calc(100% + 6px); left: 0;
+  width: max-content; max-width: min(220px, 60vw); overflow-wrap: anywhere; z-index: 3;
+  background: var(--bt-text-strong); color: var(--bt-surface); border-radius: 6px; padding: 5px 8px; font-size: 12px;
+}
+.bt-root .bt-composer-foot .bt-tool-danger:focus-visible::after { left: auto; right: 0; }
+.bt-root .bt-composer-foot .bt-tool-danger, .bt-root .bt-composer-foot .bt-send-btn { margin-left: auto; }
+.bt-root .bt-composer-foot .bt-tool-danger + .bt-send-btn { margin-left: 2px; }
+.bt-root .bt-project-workspace { max-width: min(38%, 240px); }
+.bt-root .bt-project-workspace svg { flex: none; }
+.bt-root .bt-project-name { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.bt-root .bt-chat-help { display: grid; grid-template-columns: 1fr auto; align-items: center; gap: 14px 12px; }
+.bt-root .bt-chat-help kbd { justify-self: end; background: var(--bt-bg-subtle); border: 1px solid var(--bt-border); border-radius: 5px; padding: 3px 7px; font: inherit; font-size: 12px; }
 .bt-root .bt-tool-btn.bt-tool-danger:hover { background: var(--bt-danger-bg) !important; }
 .bt-root .bt-add-btn:hover, .bt-root .bt-add-btn[aria-expanded="true"] { background: var(--bt-hover) !important; color: var(--bt-text) !important; }
 .bt-root .bt-menu.bt-add-menu { transform-origin: bottom left; }
@@ -5677,8 +5668,9 @@ button.bt-discussion-tip:hover .bt-discussion-tip-text { color: var(--bt-text-2)
 /* ── WeChat-style chat on phones (≤760px) ───────────────────────────────
    The brief is WeChat: one continuous ground, bubbles with tails, a
    centered header, and a single-row composer. Desktop keeps its layout. */
-.bt-root .bt-back-btn,
-.bt-root .bt-chat-count { display: none; }
+.bt-root .bt-header-avatar { display: flex; }
+.bt-root .bt-back-btn { display: none; }
+.bt-root .bt-chat-count { flex: none; color: var(--bt-text-2); font-size: 14px; }
 
 @media (max-width: 760px) {
   .bt-root.bt-page,
@@ -5734,7 +5726,6 @@ button.bt-discussion-tip:hover .bt-discussion-tip-text { color: var(--bt-text-2)
   .bt-root .bt-chat-title-row { justify-content: center !important; gap: 6px !important; max-width: 100%; }
   .bt-root .bt-chat-title { font-size: 17px !important; font-weight: 500 !important; color: light-dark(#111111, #ededed) !important; }
   .bt-root .bt-chat-count { display: inline !important; font-size: 17px !important; font-weight: 400 !important; color: light-dark(#111111, #ededed) !important; opacity: .75; }
-  .bt-root .bt-chat-topic { display: none !important; }
   .bt-root .bt-header-actions { position: absolute !important; right: 2px !important; top: 0 !important; height: 100% !important; align-items: center !important; gap: 0 !important; }
   .bt-root .bt-header-actions .bt-header-btn,
   .bt-root .bt-header-actions .bt-right-toggle { display: none !important; }
@@ -5802,26 +5793,27 @@ button.bt-discussion-tip:hover .bt-discussion-tip-text { color: var(--bt-text-2)
     display: flex !important;
     flex-wrap: wrap !important;
     align-items: flex-end !important;
-    gap: 8px !important;
+    gap: 3px !important;
     padding: 0 !important;
     background: transparent !important;
     border: 0 !important;
     border-radius: 0 !important;
     box-shadow: none !important;
   }
+  .bt-root .bt-composer:focus-within { box-shadow: none !important; }
   .bt-root .bt-composer-foot { display: contents !important; }
   .bt-root .bt-composer > .bt-reply-bar,
   .bt-root .bt-composer > .bt-draft-attachments,
   .bt-root .bt-composer > .bt-draft-conversation-warning { flex: 0 0 100% !important; order: 0 !important; }
-  .bt-root .bt-project-workspace { display: none !important; }
+  .bt-root .bt-project-name { display: none !important; }
   .bt-root .bt-composer-input {
     order: 2 !important;
     flex: 1 1 0 !important;
     min-width: 0 !important;
-    height: 38px !important;
-    min-height: 38px !important;
+    min-height: 40px !important;
     max-height: 132px !important;
-    padding: 9px 12px !important;
+    overflow-y: auto !important;
+    padding: 9px 8px !important;
     background: light-dark(#ffffff, #292929) !important;
     border: 0 !important;
     border-radius: 6px !important;
@@ -5830,27 +5822,27 @@ button.bt-discussion-tip:hover .bt-discussion-tip-text { color: var(--bt-text-2)
     line-height: 1.4 !important;
     resize: none !important;
   }
-  .bt-root .bt-add-btn {
-    order: 1 !important;
-    width: 34px !important;
-    height: 34px !important;
-    border: 0 !important;
-    background: transparent !important;
-    color: light-dark(#111111, #e6e6e6) !important;
+  .bt-root .bt-composer-foot .bt-tool-btn, .bt-root .bt-composer-foot .bt-add-btn {
+    order: 1; flex: 0 0 40px; height: 44px !important; padding: 0 !important;
   }
+  .bt-root .bt-composer-foot .bt-tool-btn.bt-tool-danger { order: 3; border: 0 !important; }
   .bt-root .bt-send-btn {
     order: 3 !important;
-    height: 34px !important;
-    padding: 0 14px !important;
+    height: 44px !important;
+    padding: 0 10px !important;
     border-radius: 6px !important;
     border: 0 !important;
-    background: light-dark(#07c160, #3eb573) !important;
+    background: #08783d !important;
     color: #ffffff !important;
   }
-  .bt-root .bt-send-btn:disabled { background: light-dark(#07c160, #3eb573) !important; color: #ffffff !important; opacity: .42; }
-  .bt-root .bt-composer-hint { display: none !important; }
-  .bt-root .bt-composer .bt-tool-btn:not(.bt-tool-danger) { display: none !important; }
-  .bt-root .bt-composer .bt-tool-danger { flex: 0 0 100% !important; order: 0 !important; }
+  .bt-root .bt-send-btn:disabled { background: var(--bt-border) !important; color: var(--bt-text-2) !important; opacity: 1; }
+  .bt-root .bt-composer-input:focus-visible { outline: 2px solid var(--bt-accent); outline-offset: -2px; }
+  .bt-root .bt-add-menu-item { min-height: 44px; }
+  .bt-root .bt-project-dialog .bt-modal-footer { flex-wrap: wrap; padding: 12px !important; }
+  .bt-root .bt-project-dialog .bt-modal-footer button { min-height: 40px; }
+}
+@media (max-width: 359px) {
+  .bt-root .bt-composer .bt-composer-input { order: 0 !important; flex-basis: 100% !important; }
 }
 `;
 
@@ -10067,7 +10059,7 @@ body[data-ds-dark-theme] .bt-advisor { background:#1b1d22; color:#e4e9f1; border
       return h(GradientMonogram, { name: label, size });
     }
 
-    function GroupAvatar({ group, size = 38 }) {
+    function GroupAvatar({ group, size = 38, showStatus = true }) {
       const title = String((group && group.title) || '群');
       const avatar = group && typeof group.avatar === 'string' ? group.avatar : '';
       const radius = size >= 36 ? 11 : 9;
@@ -10095,7 +10087,7 @@ body[data-ds-dark-theme] .bt-advisor { background:#1b1d22; color:#e4e9f1; border
         'span',
         { 'aria-hidden': true, title, rawTitle: true, style: { position: 'relative', display: 'inline-flex', flex: '0 0 auto' } },
         content,
-        group && group.running ? h('span', { style: S.groupAvatarDot }) : null,
+        showStatus && group && group.running ? h('span', { style: S.groupAvatarDot }) : null,
       );
     }
 
@@ -10378,6 +10370,8 @@ body[data-ds-dark-theme] .bt-advisor { background:#1b1d22; color:#e4e9f1; border
         back: [h('path', { key: 'p', d: 'm12 5-5 5 5 5' })],
         next: [h('path', { key: 'p', d: 'm8 5 5 5-5 5' })],
         folder: [h('path', { key: 'p', d: 'M2.5 5a1.5 1.5 0 0 1 1.5-1.5h4l2 2h6A1.5 1.5 0 0 1 17.5 7v8a1.5 1.5 0 0 1-1.5 1.5H4A1.5 1.5 0 0 1 2.5 15Z' })],
+        mention: [h('circle', { key: 'c', cx: 10, cy: 10, r: 3.3 }), h('path', { key: 'p', d: 'M13.3 6.7v4.5c0 3.4 4.7 2.6 4.7-1.2a8 8 0 1 0-3.7 6.75' })],
+        stop: [h('rect', { key: 'r', x: 4, y: 4, width: 12, height: 12, rx: 2, stroke: 'none', fill: 'currentColor' })],
       };
       return h(
         'svg',
@@ -10951,8 +10945,8 @@ body[data-ds-dark-theme] .bt-advisor { background:#1b1d22; color:#e4e9f1; border
       );
     }
 
-    function ProjectWorkspaceDialog({ group, locked, onClose, onSaved }) {
-      const [directory, setDirectory] = React.useState(group.projectWorkspaceCwd || '');
+    function ProjectWorkspaceDialog({ group, locked, onClose, onSaved, onSavingChange }) {
+      const [directory, setDirectory] = React.useState('');
       const [busy, setBusy] = React.useState(false);
       const [picking, setPicking] = React.useState(false);
       const [error, setError] = React.useState('');
@@ -10981,39 +10975,47 @@ body[data-ds-dark-theme] .bt-advisor { background:#1b1d22; color:#e4e9f1; border
         }
       };
 
-      const submit = async () => {
-        if (locked || busyRef.current || pickingRef.current || !directory.trim()) return;
+      const current = group.projectWorkspaceCwd;
+      const unchanged = !directory.trim() || directory.trim() === current;
+      const submit = async (remove = false) => {
+        if (locked || busyRef.current || pickingRef.current || (remove ? !current : unchanged)) return;
         busyRef.current = true;
         setBusy(true);
+        onSavingChange?.(true);
         setError('');
         try {
-          const result = await api.action('group.workspace.set', { groupId: group.groupId, expectedConversationId: currentConversationId(group), workspaceCwd: directory.trim() });
+          const result = await api.action('group.workspace.set', { groupId: group.groupId, expectedConversationId: currentConversationId(group), workspaceCwd: remove ? '' : directory.trim() });
           if (!result.result || result.result.groupId !== group.groupId) throw new Error(uiT('Host 未返回项目工作目录'));
-          if (aliveRef.current) onSaved(result.result);
+          onSaved(result.result);
         } catch (reason) {
           if (aliveRef.current) setError(uiT(String(reason && reason.message ? reason.message : reason)));
         } finally {
           busyRef.current = false;
+          onSavingChange?.(false);
           if (aliveRef.current) setBusy(false);
         }
       };
       const close = () => { if (!busyRef.current) onClose(); };
       return h(Modal, {
-        title: '引入文件夹 / 项目',
-        subtitle: 'Bot 将在这个文件夹中检索文件，并按你的任务读取、修改和运行项目。',
+        title: current ? '当前项目' : '引入文件夹 / 项目',
+        className: 'bt-project-dialog',
+        subtitle: current ? undefined : 'Bot 将在这个文件夹中检索文件，并按你的任务读取、修改和运行项目。',
         width: 580,
         onClose: close,
-        footer: [
+        footer: locked ? null : [
+          current ? h('button', { key: 'remove', type: 'button', style: { ...S.ghostBtn, marginRight: 'auto', color: 'var(--bt-danger-text)' },
+            disabled: busy || picking || locked, title: '移除项目，恢复默认工作目录', onClick: () => void submit(true) }, '移除项目') : null,
           h('button', { key: 'cancel', type: 'button', style: S.ghostBtn, disabled: busy, onClick: close }, '取消'),
-          h('button', { key: 'save', type: 'button', style: S.primaryBtn, disabled: busy || picking || locked || !directory.trim(), onClick: () => void submit() }, busy ? '正在引入…' : '引入项目'),
+          h('button', { key: 'save', type: 'button', style: S.primaryBtn, disabled: busy || picking || locked || unchanged, onClick: () => void submit() }, busy ? '保存中…' : current ? '更换' : '引入项目'),
         ],
       },
         error ? h('div', { role: 'alert', style: { ...S.errorBanner, borderRadius: 8, marginBottom: 12 }, raw: true }, error) : null,
-        locked ? h('div', { role: 'status', style: S.fieldHint }, '任务结束后可切换项目文件夹') : null,
-        h(Field, { label: '项目文件夹', required: true, hint: '选择或填写运行 DSH 的电脑上的文件夹绝对路径。' },
+        current ? h('div', { style: { overflowWrap: 'anywhere', marginBottom: 12, userSelect: 'text' }, raw: true }, current) : null,
+        locked ? h('div', { role: 'status', style: { ...S.fieldHint, color: 'var(--bt-text-2)' } }, '任务结束后可切换项目文件夹') : null,
+        !locked ? h(Field, { label: current ? '切换项目文件夹' : '项目文件夹', required: true, hint: '选择或填写运行 DSH 的电脑上的文件夹绝对路径。' },
           h('input', {
             className: 'bt-project-path', style: S.input, value: directory,
-            placeholder: '/Users/you/project', 'aria-label': '项目文件夹路径', autoFocus: true,
+            placeholder: '/Users/you/project', 'aria-label': '项目文件夹路径',
             disabled: busy || picking || locked, autoComplete: 'off', spellCheck: false,
             onChange: (event) => { setDirectory(event.target.value); setError(''); },
             onKeyDown: (event) => {
@@ -11021,8 +11023,8 @@ body[data-ds-dark-theme] .bt-advisor { background:#1b1d22; color:#e4e9f1; border
             },
           }),
           h('button', { type: 'button', style: { ...S.ghostBtn, marginTop: 10, display: 'inline-flex', alignItems: 'center', gap: 6 }, disabled: busy || picking || locked, onClick: () => void choose() },
-            h(AddMenuGlyph, { name: 'folder', size: 15 }), picking ? '正在选择…' : '选择文件夹…')),
-        h('div', { style: S.fieldHint }, '引入后对当前聊天持续生效。可在输入框更换或移除项目；移除会恢复默认工作目录，项目文件保留。'),
+            h(AddMenuGlyph, { name: 'folder', size: 15 }), picking ? '正在选择…' : '选择文件夹…')) : null,
+        current && !locked ? h('div', { style: S.fieldHint }, '移除后恢复默认工作目录，项目文件会保留。') : null,
       );
     }
 
@@ -11141,9 +11143,15 @@ body[data-ds-dark-theme] .bt-advisor { background:#1b1d22; color:#e4e9f1; border
       const [skillLoading, setSkillLoading] = React.useState(false);
       const [skillError, setSkillError] = React.useState(null);
       const [skillReason, setSkillReason] = React.useState('');
-      const [projectDialogOpen, setProjectDialogOpen] = React.useState(false);
-      const [workspaceSaving, setWorkspaceSaving] = React.useState(false);
-      const workspaceSavingRef = React.useRef(false);
+      const [projectDialog, setProjectDialog] = React.useState(null);
+      const projectDialogRef = React.useRef(null);
+      const conversationId = currentConversationId(group);
+      const projectDialogOpen = !!projectDialog && projectDialog.groupId === group?.groupId && projectDialog.conversationId === conversationId;
+      projectDialogRef.current = projectDialogOpen ? projectDialog : null;
+      // Returning to a chat must not bypass a pending folder change in that chat.
+      const workspaceSavingRef = React.useRef(new Set());
+      const [savingGroups, setSavingGroups] = React.useState(workspaceSavingRef.current);
+      const workspaceSaving = savingGroups.has(group?.groupId);
       const projectCwd = (group && group.projectWorkspaceCwd) || '';
       const workspaceLocked = !!(group && (group.running || isActiveDiscussion(group.activeDiscussion) && discussionIsCurrent(group.activeDiscussion, group)))
         || members.some((member) => member.running || ['running', 'queued'].includes(state.statusByMember[member.membershipId]))
@@ -11246,6 +11254,10 @@ body[data-ds-dark-theme] .bt-advisor { background:#1b1d22; color:#e4e9f1; border
         };
       }, []);
 
+      React.useEffect(() => {
+        setProjectDialog(null);
+      }, [group?.groupId, conversationId]);
+
       // Cache each chat independently; a late request can only consume its own draft.
       React.useEffect(() => {
         if (draftRef.current.groupId !== group?.groupId) {
@@ -11259,9 +11271,6 @@ body[data-ds-dark-theme] .bt-advisor { background:#1b1d22; color:#e4e9f1; border
           autoReplyMentionRef.current = null;
         }
         addMenu.close();
-        setProjectDialogOpen(false);
-        setWorkspaceSaving(false);
-        workspaceSavingRef.current = false;
         setPicker(null);
         setPickerIndex(0);
       }, [group && group.groupId]);
@@ -11543,29 +11552,31 @@ body[data-ds-dark-theme] .bt-advisor { background:#1b1d22; color:#e4e9f1; border
         else dispatch({ type: 'error', message: '当前浏览器不支持文件选择' });
       };
 
+      const openProject = (fromMenu) => {
+        if (fromMenu) addMenu.dismiss();
+        else addMenu.close();
+        setPicker(null);
+        setProjectDialog({ groupId: group.groupId, conversationId });
+      };
       const workspaceSaved = (updated) => {
         dispatch({ type: 'sse', frame: { type: 'group.updated', group: updated } });
-        if (groupIdRef.current !== updated.groupId) return;
-        setProjectDialogOpen(false);
+        if (projectDialogRef.current !== projectDialog) return;
+        setProjectDialog(null);
+        // The old trigger disappears on removal. Return focus after the dialog trap releases.
+        if (!updated.projectWorkspaceCwd && addMenu.trigger.ref.current) {
+          requestAnimationFrame(() => {
+            if (groupIdRef.current === updated.groupId && !projectDialogRef.current) addMenu.trigger.ref.current?.focus();
+          });
+        }
         onSent && onSent();
       };
 
-      const removeProject = async () => {
-        if (workspaceLocked || sending || workspaceSavingRef.current) return;
-        const groupId = group.groupId;
-        workspaceSavingRef.current = true;
-        setWorkspaceSaving(true);
-        try {
-          const result = await api.action('group.workspace.set', { groupId, expectedConversationId: currentConversationId(group), workspaceCwd: '' });
-          workspaceSaved(result.result);
-        } catch (error) {
-          if (groupIdRef.current === groupId) dispatch({ type: 'error', message: uiT(String(error && error.message ? error.message : error)) });
-        } finally {
-          if (groupIdRef.current === groupId) {
-            workspaceSavingRef.current = false;
-            setWorkspaceSaving(false);
-          }
-        }
+      const workspaceSavingChanged = (saving) => {
+        const next = new Set(workspaceSavingRef.current);
+        if (saving) next.add(group.groupId);
+        else next.delete(group.groupId);
+        workspaceSavingRef.current = next;
+        setSavingGroups(next);
       };
 
       const reportRequestError = (error, groupId) => {
@@ -11587,7 +11598,7 @@ body[data-ds-dark-theme] .bt-advisor { background:#1b1d22; color:#e4e9f1; border
         clearOldReply();
       };
       const startConversation = async (source = 'menu') => {
-        if (inFlightRef.current || workspaceSavingRef.current) return;
+        if (inFlightRef.current || workspaceSavingRef.current.has(group.groupId)) return;
         const reason = conversationBlockReason(groupRef.current, state.capabilities);
         if (reason) { dispatch({ type: 'error', message: reason }); return; }
         const draft = draftRef.current;
@@ -11622,7 +11633,7 @@ body[data-ds-dark-theme] .bt-advisor { background:#1b1d22; color:#e4e9f1; border
       if (conversationControlRef) conversationControlRef.current = { groupId: group?.groupId, startConversation };
 
       const send = async () => {
-        if (inFlightRef.current || workspaceSavingRef.current) return;
+        if (inFlightRef.current || workspaceSavingRef.current.has(group.groupId)) return;
         if (groupRef.current?.conversationStateConflict) { dispatch({ type: 'error', message: '正在刷新会话状态，请稍后重试' }); return; }
         const draft = draftRef.current;
         const command = parseBuiltinCommand(draft.text);
@@ -11707,9 +11718,8 @@ body[data-ds-dark-theme] .bt-advisor { background:#1b1d22; color:#e4e9f1; border
       const running = members.filter((member) => state.statusByMember[member.membershipId] === 'running');
       const replyName = replyTarget ? displayNameOf(replyTarget, bots, userProfile) : '';
       const folderDisabled = workspaceLocked || sending || workspaceSaving;
-      const hint = isDirect || running.length > 0
-        ? 'Enter 发送 · Shift + Enter 换行 · / 选择指令'
-        : 'Enter 发送 · Shift + Enter 换行 · @ 提及成员 · / 选择指令';
+      const projectName = projectCwd && (projectCwd.split(/[\\/]/).filter(Boolean).pop() || projectCwd);
+      const stopLabel = running.length > 1 ? '停止全部回复' : '停止回复';
 
       const renderPicker = () => {
         if (!picker) return null;
@@ -11882,7 +11892,7 @@ body[data-ds-dark-theme] .bt-advisor { background:#1b1d22; color:#e4e9f1; border
                     style: folderDisabled ? { ...S.addMenuItem, cursor: 'not-allowed', opacity: 1, color: 'var(--bt-text-3)' } : S.addMenuItem,
                     disabled: folderDisabled, 'aria-label': '文件夹',
                     title: workspaceLocked ? '任务结束后可切换项目文件夹' : '引入项目，Bot 可在目录中检索和处理任务',
-                    onClick: () => { addMenu.close(); setProjectDialogOpen(true); },
+                    onClick: () => openProject(true),
                   }, h(AddMenuGlyph, { name: 'folder', size: 18 }), '文件夹',
                     workspaceLocked ? h('span', { style: { ...S.addMenuDesc, color: 'var(--bt-text-2)' } }, '任务进行中') : null),
                 ),
@@ -11892,16 +11902,6 @@ body[data-ds-dark-theme] .bt-advisor { background:#1b1d22; color:#e4e9f1; border
           draftIsStale ? h('div', { role: 'status', className: 'bt-draft-conversation-warning', style: { ...S.replyBar, alignItems: 'center' } },
             h('span', null, '聊天已开始新会话，草稿已保留'),
             h('button', { type: 'button', style: S.smallBtn, disabled: sending, onClick: adoptDraft }, '将草稿用于当前会话')) : null,
-          projectCwd
-            ? h('div', { className: 'bt-project-workspace', style: { ...S.draftAttachments, flexWrap: 'nowrap', alignItems: 'center' } },
-                h('div', { style: { ...S.draftAttachment('ready'), maxWidth: '100%', flex: 1, color: S.draftAttachmentMeta.color }, title: projectCwd, rawTitle: true },
-                  h(AddMenuGlyph, { name: 'folder', size: 18 }),
-                  h('div', { style: S.draftAttachmentBody },
-                    h('span', { style: S.draftAttachmentMeta }, '当前项目'),
-                    h('span', { style: S.draftAttachmentName, raw: true }, projectCwd)),
-                  h('button', { type: 'button', style: S.toolButton, disabled: workspaceLocked || sending || workspaceSaving, onClick: () => setProjectDialogOpen(true), 'aria-label': '切换项目文件夹' }, '更换'),
-                  h('button', { type: 'button', style: S.draftAttachmentRemove, disabled: workspaceLocked || sending || workspaceSaving, onClick: () => void removeProject(), title: '移除项目，恢复默认工作目录', 'aria-label': '移除项目，恢复默认工作目录' }, '×')))
-            : null,
           replyTarget
             ? h(
                 'div',
@@ -11964,10 +11964,11 @@ body[data-ds-dark-theme] .bt-advisor { background:#1b1d22; color:#e4e9f1; border
             : null,
           h('textarea', {
             ref: textareaRef,
+            rows: 1,
             className: 'bt-composer-input',
             style: S.textarea,
             value: text,
-            placeholder: isDirect ? uiT('给 {title} 发消息…', { title: group.title }) : uiT('输入消息，@ 成员派活…'),
+            placeholder: isDirect ? uiT('给 {title} 发消息…', { title: group.title }) : uiT('输入消息…'),
             onChange,
             onKeyDown,
             'aria-label': isDirect ? '单聊消息输入框' : '群聊消息输入框',
@@ -11980,7 +11981,7 @@ body[data-ds-dark-theme] .bt-advisor { background:#1b1d22; color:#e4e9f1; border
               {
                 type: 'button',
                 className: 'bt-add-btn',
-                style: S.addButton,
+                style: S.toolButton,
                 title: '添加附件',
                 'aria-label': '添加附件',
                 ...addMenu.trigger,
@@ -11991,7 +11992,7 @@ body[data-ds-dark-theme] .bt-advisor { background:#1b1d22; color:#e4e9f1; border
               },
               h(
                 'svg',
-                { viewBox: '0 0 16 16', width: 16, height: 16, fill: 'none', stroke: 'currentColor', strokeWidth: 1.6, strokeLinecap: 'round', 'aria-hidden': true },
+                { viewBox: '0 0 16 16', width: 20, height: 20, fill: 'none', stroke: 'currentColor', strokeWidth: 1.6, strokeLinecap: 'round', 'aria-hidden': true },
                 h('path', { d: 'M8 3v10M3 8h10' }),
               ),
             ),
@@ -12004,13 +12005,15 @@ body[data-ds-dark-theme] .bt-advisor { background:#1b1d22; color:#e4e9f1; border
               tabIndex: -1,
               'aria-hidden': true,
             }),
-            isDirect
-              ? null
-              : h(
-                  'button',
-                  { type: 'button', className: 'bt-tool-btn', style: S.toolButton, onClick: openMentionPicker, title: '插入 @ 提及' },
-                  '@ 提及',
-                ),
+            !isDirect ? h('button', {
+              type: 'button', className: 'bt-tool-btn bt-mention-btn', style: S.toolButton,
+              onClick: openMentionPicker, title: '插入 @ 提及', 'aria-label': '插入 @ 提及',
+            }, h(AddMenuGlyph, { name: 'mention', size: 20 })) : null,
+            projectCwd ? h('button', {
+              type: 'button', className: 'bt-tool-btn bt-project-workspace', style: S.toolButton,
+              title: projectCwd, rawTitle: true, 'aria-label': uiT('当前项目') + ' ' + projectName, 'aria-haspopup': 'dialog',
+              disabled: workspaceSaving, onClick: () => openProject(false),
+            }, h(AddMenuGlyph, { name: 'folder', size: 19 }), h('span', { className: 'bt-project-name', raw: true }, projectName)) : null,
             running.length > 0
               ? h(
                   'button',
@@ -12018,13 +12021,12 @@ body[data-ds-dark-theme] .bt-advisor { background:#1b1d22; color:#e4e9f1; border
                     type: 'button',
                     className: 'bt-tool-btn bt-tool-danger',
                     style: { ...S.toolButton, ...S.toolDanger },
-                    onClick: () => void api.action('message.stop', { groupId: group.groupId, expectedConversationId: currentConversationId(group) }).then(() => onSent && onSent()),
+                    title: stopLabel, 'aria-label': stopLabel,
+                    onClick: () => void api.action('message.stop', { groupId: group.groupId, expectedConversationId: currentConversationId(group) }).then(() => onSent && onSent()).catch(error => reportRequestError(error, group.groupId)),
                   },
-                  h('span', { style: { width: 6, height: 6, borderRadius: '50%', background: '#22c55e' } }),
-                  pluralUi('1 个 Bot 正在回复 · 停止', '{count} 个 Bot 正在回复 · 停止', running.length),
+                  h(AddMenuGlyph, { name: 'stop', size: 18 }),
                 )
               : null,
-            h('span', { className: 'bt-composer-hint', style: S.composerHint }, hint),
             h(
               'button',
               {
@@ -12039,8 +12041,8 @@ body[data-ds-dark-theme] .bt-advisor { background:#1b1d22; color:#e4e9f1; border
           ),
         ),
         projectDialogOpen ? h(ProjectWorkspaceDialog, {
-          key: group.groupId, group, locked: workspaceLocked || sending || workspaceSaving,
-          onClose: () => setProjectDialogOpen(false), onSaved: workspaceSaved,
+          key: group.groupId, group, locked: workspaceLocked || sending, onSavingChange: workspaceSavingChanged,
+          onClose: () => setProjectDialog(null), onSaved: workspaceSaved,
         }) : null,
       );
     }
@@ -13912,6 +13914,7 @@ body[data-ds-dark-theme] .bt-advisor { background:#1b1d22; color:#e4e9f1; border
       }, [sessionTarget, activeExecutionTarget]);
       const closeExecution = React.useCallback(() => setExecutionTarget(null), []);
       const headerMenu = useChatMenu();
+      const [helpOpen, setHelpOpen] = React.useState(false);
       // Log viewing stays read-only and independent of native main-panel navigation.
       const openBotHistory = (sessionId, onError, groupId = state.activeGroupId, botNameSnapshot) => {
         if (!sessionId || !groupId) {
@@ -14406,19 +14409,8 @@ body[data-ds-dark-theme] .bt-advisor { background:#1b1d22; color:#e4e9f1; border
       };
 
       const runningMembers = members.filter((member) => state.statusByMember[member.membershipId] === 'running');
-      const botMembers = members.filter((member) => state.bots.some((bot) => bot.botId === member.botId));
-      const headerSubtitle = activeIsDirect
-        ? [
-            '单聊',
-            activeDirectBot ? `${activeDirectBot.provider}/${activeDirectBot.model}` : '',
-            activeGroup && activeGroup.topic ? activeGroup.topic : '',
-          ].filter(Boolean).join(' · ')
-        : [
-            `${pluralUi('1 位成员', '{count} 位成员', members.length)}${botMembers.length ? ' · ' + pluralUi('1 个 Bot', '{count} 个 Bot', botMembers.length) : ''}`,
-            activeGroup && activeGroup.topic ? activeGroup.topic : '',
-          ]
-            .filter(Boolean)
-            .join(' · ');
+      const directModel = activeIsDirect && activeDirectBot ? [activeDirectBot.provider, activeDirectBot.model].filter(Boolean).join('/') : '';
+      const chatDetails = [directModel, activeGroup?.topic].filter(Boolean).join(' · ');
       const menuItem = (label, onClick, danger, disabled = false, title) =>
         h(
           'button',
@@ -14587,8 +14579,8 @@ body[data-ds-dark-theme] .bt-advisor { background:#1b1d22; color:#e4e9f1; border
                       'span',
                       { className: 'bt-header-avatar', 'aria-hidden': true },
                       activeIsDirect
-                        ? h(Avatar, { bot: activeDirectBot, name: activeDirectBot ? activeDirectBot.name : activeGroup.title, size: 42 })
-                        : h(GroupAvatar, { group: activeGroup, size: 42 }),
+                        ? h(Avatar, { bot: activeDirectBot, name: activeDirectBot ? activeDirectBot.name : activeGroup.title, size: 36 })
+                        : h(GroupAvatar, { group: activeGroup, size: 36, showStatus: !runningMembers.length }),
                     ),
                     h(
                       'div',
@@ -14596,20 +14588,19 @@ body[data-ds-dark-theme] .bt-advisor { background:#1b1d22; color:#e4e9f1; border
                       h(
                         'div',
                         { className: 'bt-chat-title-row', style: S.chatTitleRow },
-                        h('div', { className: 'bt-chat-title', style: S.chatTitle, title: activeGroup.title, raw: true }, activeGroup.title),
+                        h('div', { className: 'bt-chat-title', style: S.chatTitle, title: [activeGroup.title, chatDetails].filter(Boolean).join('\n'), rawTitle: true, raw: true }, activeGroup.title),
                         !activeIsDirect && members.length > 0
                           ? h('span', { className: 'bt-chat-count' }, '(' + members.length + ')')
                           : null,
                         runningMembers.length > 0
                           ? h(
                               'span',
-                              { style: S.headerLive },
+                              { role: 'status', style: S.headerLive },
                               h('span', { style: S.headerLiveDot }),
                               uiT('{count} 个回复中', { count: runningMembers.length }),
                             )
                           : null,
                       ),
-                      h('div', { className: 'bt-chat-topic', title: headerSubtitle, raw: true }, headerSubtitle),
                     ),
                     h(
                       'div',
@@ -14727,6 +14718,7 @@ body[data-ds-dark-theme] .bt-advisor { background:#1b1d22; color:#e4e9f1; border
                                           headerMenu.close();
                                           openGroupEdit(activeGroup);
                                         }),
+                                    menuItem('使用帮助', () => { headerMenu.dismiss(); setHelpOpen(true); }),
                                     h('div', { style: S.menuDivider }),
                                     activeIsDirect
                                       ? menuItem('导出 Markdown', () => { headerMenu.dismiss(); void exportMarkdown(); })
@@ -14753,6 +14745,15 @@ body[data-ds-dark-theme] .bt-advisor { background:#1b1d22; color:#e4e9f1; border
                       ),
                     ),
                   ),
+                  helpOpen ? h(Modal, { title: '使用帮助', width: 400, onClose: () => setHelpOpen(false) },
+                    h('div', { className: 'bt-chat-help' },
+                      h('span', null, '发送消息'), h('kbd', null, 'Enter'),
+                      h('span', null, '换行'), h('kbd', null, 'Shift + Enter'),
+                      h('span', null, '选择指令或 Skill'), h('kbd', null, '/'),
+                      !activeIsDirect ? h(React.Fragment, null, h('span', null, '提及成员'), h('kbd', null, '@')) : null,
+                    ),
+                    chatDetails ? h('div', { style: { ...S.fieldHint, color: 'var(--bt-text-2)', marginTop: 18, overflowWrap: 'anywhere' }, raw: true }, chatDetails) : null,
+                  ) : null,
                   h(BackgroundInteractionPanel, {
                     groupId: activeGroup.groupId, currentConversationId: currentConversationId(activeGroup), snapshot: state.interactionsByGroup?.[activeGroup.groupId],
                     refreshTick: state.messagesTick, dispatch,

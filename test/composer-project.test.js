@@ -52,14 +52,16 @@ test('native cancellation and errors retain the draft without invoking a second 
   button(tree, '选择文件夹…').props.onClick();
   await settle();
   tree = client.render(client.ProjectWorkspaceDialog, options);
-  assert.equal(input(tree).props.value, options.group.projectWorkspaceCwd);
+  assert.equal(input(tree).props.value, '');
+  assert.ok(text(tree).includes(options.group.projectWorkspaceCwd));
   assert.equal(hostCalls, 0);
   rejectPicker = true;
   button(tree, '选择文件夹…').props.onClick();
   await settle();
   tree = client.render(client.ProjectWorkspaceDialog, options);
   assert.match(text(tree), /native picker unavailable/);
-  assert.equal(input(tree).props.value, options.group.projectWorkspaceCwd);
+  assert.equal(input(tree).props.value, '');
+  assert.ok(text(tree).includes(options.group.projectWorkspaceCwd));
   assert.equal(hostCalls, 0);
 });
 
@@ -123,18 +125,23 @@ test('a late directory-picker result is discarded after closing the dialog', asy
 test('project removal updates only its conversation and disables sending while pending', async () => {
   const frames = [], calls = [];
   let resolveRequest;
-  const client = loadClient({ fetch: async (url, options) => {
+  const client = loadClient();
+  const modal = loadClient({ fetch: async (url, options) => {
     calls.push(JSON.parse(options.body));
     return new Promise(resolve => { resolveRequest = resolve; });
   } });
   const selected = { ...group, workspaceCwd: '/project', projectWorkspaceCwd: '/project' };
   let options = composerProps({ group: selected, dispatch: frame => frames.push(plain(frame)) });
   let tree = client.render(client.Composer, options);
-  assert.match(text(tree), /当前项目/);
-  assert.ok(text(tree).includes('/project'));
+  assert.doesNotMatch(text(tree), /当前项目|\/project/);
+  assert.equal(button(tree, 'project').props.title, '/project');
   walk(tree).find(node => node.type === 'textarea').props.onChange({ target: { value: 'search this project', selectionStart: 19 } });
   tree = client.render(client.Composer, options);
-  walk(tree).find(node => node.props?.['aria-label'] === '移除项目，恢复默认工作目录').props.onClick();
+  button(tree, 'project').props.onClick();
+  const dialog = walk(client.render(client.Composer, options)).find(node => node.type === client.ProjectWorkspaceDialog);
+  const body = modal.render(modal.ProjectWorkspaceDialog, dialog.props);
+  button(body, '移除项目').props.onClick();
+  button(body, '移除项目').props.onClick();
   tree = client.render(client.Composer, options);
   assert.equal(button(tree, '发送').props.disabled, true);
   assert.deepEqual(calls, [{ action: 'group.workspace.set', payload: { groupId: group.groupId, expectedConversationId: group.currentConversationId, workspaceCwd: '' } }]);
@@ -159,9 +166,15 @@ test('running and queued work prevents project changes; an existing project rema
       state: { statusByMember: { m1: status } },
     });
     let tree = client.render(client.Composer, options);
-    assert.match(text(tree), /当前项目/);
-    assert.equal(button(tree, '更换').props.disabled, true);
-    assert.equal(walk(tree).find(node => node.props?.['aria-label'] === '移除项目，恢复默认工作目录').props.disabled, true);
+    button(tree, 'project').props.onClick();
+    const dialog = walk(client.render(client.Composer, options)).find(node => node.type === client.ProjectWorkspaceDialog);
+    const modal = loadClient();
+    const body = modal.render(modal.ProjectWorkspaceDialog, dialog.props);
+    assert.match(text(body), /\/project/);
+    assert.match(text(body), /任务结束后/);
+    assert.equal(input(body), undefined);
+    assert.doesNotMatch(text(body), /选择文件夹|移除项目/);
+    dialog.props.onClose();
     walk(tree).find(node => node.props?.className === 'bt-add-btn').props.onClick();
     tree = client.render(client.Composer, options);
     const folder = walk(tree).find(node => node.props?.role === 'menuitem' && node.props['aria-label'] === '文件夹');
@@ -174,8 +187,41 @@ test('English project controls keep the selected path verbatim', () => {
   const client = loadClient();
   client.setTestLocale('en');
   const tree = client.render(client.ProjectWorkspaceDialog, props({ group: { ...group, projectWorkspaceCwd: '/项目/设置' } }));
-  assert.equal(tree.props.title, 'Add folder / project');
-  assert.equal(input(tree).props.value, '/项目/设置');
+  assert.equal(tree.props.title, 'Current project');
+  assert.ok(text(tree).includes('/项目/设置'));
+  assert.equal(input(tree).props.value, '');
   assert.ok(button(tree, 'Choose folder…'));
-  assert.ok(button(tree, 'Add project'));
+  assert.equal(button(tree, 'Change').props.disabled, true);
+  assert.ok(button(tree, 'Remove project'));
+});
+
+test('project dialogs belong to the chat and conversation that opened them', () => {
+  const client = loadClient();
+  const selected = { ...group, projectWorkspaceCwd: '/path/project' };
+  const render = chat => client.render(client.Composer, composerProps({ group: chat }));
+  const dialog = chat => walk(render(chat)).find(node => node.type === client.ProjectWorkspaceDialog);
+  button(render(selected), 'project').props.onClick();
+  const first = dialog(selected);
+  assert.ok(first);
+  first.props.onSavingChange(true);
+  assert.equal(dialog({ ...selected, groupId: 'other' }), undefined);
+  assert.equal(button(render(selected), 'project').props.disabled, true);
+  first.props.onSavingChange(false);
+  button(render(selected), 'project').props.onClick();
+  const second = dialog(selected);
+  assert.ok(second);
+  first.props.onSaved(selected);
+  assert.ok(dialog(selected));
+  assert.equal(dialog({ ...selected, currentConversationId: 'project-c2' }), undefined);
+});
+
+test('multiple replies share one stop action with an explicit scope', () => {
+  const client = loadClient();
+  const options = composerProps({
+    group: { ...group, kind: 'group' }, members: [{ membershipId: 'a' }, { membershipId: 'b' }],
+    state: { statusByMember: { a: 'running', b: 'running' } },
+  });
+  const buttons = walk(client.render(client.Composer, options)).filter(node => node.type === 'button' && /停止/.test(node.props.title));
+  assert.equal(buttons.length, 1);
+  assert.equal(buttons[0].props['aria-label'], '停止全部回复');
 });

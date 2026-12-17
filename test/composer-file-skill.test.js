@@ -78,7 +78,8 @@ test('the plus menu only offers attachments, including while a bot replies', () 
       assert.deepEqual(items.map(n => n.props['aria-label'] || text(n)), ['文件', '文件夹']);
       assert.equal(text(menu), running ? '文件文件夹任务进行中' : '文件文件夹');
       assert.equal(items[1].props.disabled, running);
-      assert.equal(nodes().some(n => n.type === 'button' && text(n).includes('正在回复 · 停止')), running);
+      assert.equal(nodes().some(n => n.type === 'button' && n.props['aria-label'] === '停止回复'), running);
+      assert.ok(!nodes().some(n => n.type === 'button' && text(n).includes('正在回复')));
       const input = nodes().find(n => n.type === 'input' && n.props.type === 'file');
       assert.equal(input.props.multiple, true);
       let clicks = 0;

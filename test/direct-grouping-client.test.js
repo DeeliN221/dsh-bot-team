@@ -331,7 +331,8 @@ test('the composer switches to direct-chat copy and drops the @ picker', () => {
   assert.equal(directInput.props['aria-label'], '单聊消息输入框');
   assert.equal(directInput.props.placeholder, '给 Timi 发消息…');
   assert.doesNotMatch(text(direct), /@ 提及/);
-  assert.match(text(direct), /Enter 发送/);
+  assert.doesNotMatch(text(direct), /Enter 发送/);
+  assert.ok(!walk(direct).some(node => node.props?.['aria-label'] === '插入 @ 提及'));
   assert.doesNotMatch(text(direct), /@ 提及成员/);
 
   const groupComposer = client.Composer({
@@ -348,8 +349,9 @@ test('the composer switches to direct-chat copy and drops the @ picker', () => {
   });
   const groupInput = walk(groupComposer).find((node) => node.type === 'textarea');
   assert.equal(groupInput.props['aria-label'], '群聊消息输入框');
-  assert.equal(groupInput.props.placeholder, '输入消息，@ 成员派活…');
-  assert.match(text(groupComposer), /@ 提及/);
+  assert.equal(groupInput.props.placeholder, '输入消息…');
+  assert.doesNotMatch(text(groupComposer), /@ 提及|Enter 发送/);
+  assert.ok(walk(groupComposer).some(node => node.props?.['aria-label'] === '插入 @ 提及'));
 });
 
 test('the direct-chat page header and right rail use bot identity, not member management', () => {
@@ -383,7 +385,7 @@ test('the direct-chat page header and right rail use bot identity, not member ma
   assert.ok(!nodes.some((node) => node.type === local.MembersPanel), 'no member panel in a single chat');
   assert.doesNotMatch(text(tree), /讨论/);
   assert.match(text(tree), /编辑 Bot/);
-  assert.match(text(tree), /单聊/);
+  assert.ok(!nodes.some(node => node.props?.className === 'bt-chat-topic'));
   assert.ok(buttonByLabel(tree, '更多单聊操作'));
   const messageList = nodes.find((node) => node.type === local.MessageList);
   assert.ok(messageList);

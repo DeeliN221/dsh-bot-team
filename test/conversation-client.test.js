@@ -338,6 +338,32 @@ test('header groups export formats behind one action and keeps direct Markdown e
   }
 });
 
+test('header keeps the reply count once and moves shortcuts and details to chat help', () => {
+  for (const kind of ['direct', 'group']) {
+    const state = fixture(loadClient());
+    state.groups[0] = { ...group(), kind, botId: 'b1', topic: 'Custom topic' };
+    state.bots = [{ botId: 'b1', name: 'Timi', provider: 'demo', model: 'chat' }];
+    state.members = [{ groupId: 'g1', membershipId: 'mem1', botId: 'b1' }];
+    state.statusByMember = { mem1: 'running' };
+    const local = loadClient({ state });
+    const render = () => local.render(local.BotTeamPage);
+    const header = walk(render()).find(node => node.props?.className === 'bt-chat-header');
+    assert.doesNotMatch(text(header), /Custom topic|位成员|个 Bot|Enter/);
+    assert.equal(walk(header).filter(node => node.props.role === 'status' && text(node) === '1 个回复中').length, 1);
+    assert.equal(text(header).includes('(1)'), kind === 'group');
+    walk(header).find(node => node.props?.title === (kind === 'direct' ? '更多单聊操作' : '更多群操作')).props.onClick();
+    button(render(), '使用帮助').props.onClick();
+    const help = walk(render()).find(node => node.props?.title === '使用帮助');
+    assert.match(text(help), /Shift \+ Enter/);
+    assert.match(text(help), /选择指令或 Skill\//);
+    assert.match(text(help), /Custom topic/);
+    assert.equal(text(help).includes('demo/chat'), kind === 'direct');
+    assert.equal(text(help).includes('提及成员'), kind === 'group');
+    help.props.onClose();
+    assert.doesNotMatch(text(render()), /Shift \+ Enter/);
+  }
+});
+
 test('header new uses the composer controller in direct and group chats', () => {
   for (const kind of ['direct', 'group']) {
     const base = loadClient(), state = fixture(base); state.groups[0] = { ...group(2), kind, botId: 'b1' };
