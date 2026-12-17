@@ -26,10 +26,6 @@ function composerProps(overrides = {}) {
     onClearReply: noop,
     onSent: noop,
     onResize: noop,
-    onExportMarkdown: noop,
-    onExportHtml: noop,
-    onExportPdf: noop,
-    onOpenSettings: noop,
     ...overrides,
   };
 }
@@ -62,89 +58,57 @@ test('file and skill trigger helpers normalize names, queries and sizes', () => 
   assert.deepEqual(plain(client.rankSkills(skills, 'zzz')), []);
 });
 
-test('the composer exposes a DSH-style grouped + command menu and keeps direct-chat @ behavior', () => {
-  const client = loadClient({ localStorage: { getItem: () => null, setItem: () => {} } });
-  const props = composerProps();
-  let tree = client.render(client.Composer, props);
-  const plus = walk(tree).find((node) => node.type === 'button' && node.props['aria-label'] === '添加文件或执行指令');
-  assert.ok(plus, 'plus button exists');
-  assert.equal(plus.props['aria-haspopup'], 'menu');
-  const fileInput = walk(tree).find((node) => node.type === 'input' && node.props.type === 'file');
-  assert.ok(fileInput, 'hidden file input exists');
-  assert.equal(fileInput.props.multiple, true);
-  assert.match(text(tree), /\/ 选择指令/);
-  assert.match(text(tree), /@ 提及/);
-
-  plus.props.onClick();
-  tree = client.render(client.Composer, props);
-  const opened = text(tree);
-  assert.match(opened, /添加/);
-  assert.match(opened, /指令/);
-  assert.match(opened, /文件/);
-  assert.match(opened, /file/);
-  assert.doesNotMatch(opened, /技能|skill|Markdown|HTML|PDF/i);
-  assert.match(opened, /上传本地文件/);
-  assert.match(opened, /导出/);
-  assert.match(opened, /export/);
-  assert.match(opened, /消息设置/);
-  assert.match(opened, /settings/);
-  assert.ok(walk(tree).find((node) => node.type === 'button' && node.props.role === 'menuitem' && text(node).includes('上传本地文件')));
-  assert.ok(walk(tree).find((node) => node.type === 'button' && node.props.role === 'menuitem' && text(node).includes('消息设置')));
-
-  const directClient = loadClient({ localStorage: { getItem: () => null, setItem: () => {} } });
-  const direct = directClient.render(directClient.Composer, composerProps({
-    group: { groupId: 'dm-1', kind: 'direct', title: 'Timi' },
-    members: [{ membershipId: 'm1', botId: 'b1', groupId: 'dm-1' }],
-    bots: [{ botId: 'b1', name: 'Timi', provider: 'deepseek', model: 'deepseek-chat' }],
-    state: state({ statusByMember: {} }),
-  }));
-  assert.doesNotMatch(text(direct), /@ 提及/);
-  const directInput = walk(direct).find((node) => node.type === 'textarea');
-  assert.equal(directInput.props.placeholder, '给 Timi 发消息…');
-  assert.ok(walk(direct).find((node) => node.type === 'button' && node.props['aria-label'] === '添加文件或执行指令'));
-});
-
-test('composer opens a reversible format menu and dispatches each export exactly once', () => {
-  const client = loadClient();
-  const downloads = [];
-  const props = composerProps({
-    onExportMarkdown: () => downloads.push('Markdown'),
-    onExportHtml: () => downloads.push('HTML'),
-    onExportPdf: () => downloads.push('PDF'),
-  });
-  const nodes = () => walk(client.render(client.Composer, props));
-  const plus = () => nodes().find(node => node.type === 'button' && node.props['aria-label'] === '添加文件或执行指令');
-  const items = () => nodes().filter(node => node.props.role === 'menuitem');
-  const open = () => items().find(node => node.props['aria-label'] === '导出').props.onClick();
-  plus().props.onClick();
-  open();
-  items()[0].props.onClick();
-  assert.deepEqual(downloads, []);
-  for (const format of ['Markdown', 'HTML', 'PDF']) {
-    if (!plus().props['aria-expanded']) plus().props.onClick();
-    open();
-    assert.deepEqual(items().slice(1).map(node => text(node)), ['Markdown', 'HTML', 'PDF']);
-    items().find(node => text(node) === format).props.onClick();
-    assert.equal(plus().props['aria-expanded'], false);
+test('the plus menu only offers attachments, including while a bot replies', () => {
+  for (const kind of ['group', 'direct', 'advisor']) {
+    for (const running of [false, true]) {
+      const client = loadClient();
+      const props = composerProps({
+        group: { groupId: 'g1', kind: kind === 'direct' ? 'direct' : 'group', title: 'Timi',
+          ...(kind === 'advisor' ? { advisorWorkspaceId: 'root', workspaceCwd: '/project' } : {}) },
+        members: [{ membershipId: 'm1', botId: 'b1', groupId: 'g1' }],
+        bots: [{ botId: 'b1', name: 'Timi' }],
+        state: state({ statusByMember: running ? { m1: 'running' } : {} }),
+      });
+      const nodes = () => walk(client.render(client.Composer, props));
+      const plus = () => nodes().find(n => n.type === 'button' && n.props['aria-label'] === '添加附件');
+      assert.equal(plus().props['aria-haspopup'], 'menu');
+      plus().props.onClick();
+      const menu = nodes().find(n => n.props.role === 'menu');
+      const items = walk(menu).filter(n => n.props.role === 'menuitem');
+      assert.deepEqual(items.map(n => n.props['aria-label'] || text(n)), ['文件', '文件夹']);
+      assert.equal(text(menu), running ? '文件文件夹任务进行中' : '文件文件夹');
+      assert.equal(items[1].props.disabled, running);
+      assert.equal(nodes().some(n => n.type === 'button' && text(n).includes('正在回复 · 停止')), running);
+      const input = nodes().find(n => n.type === 'input' && n.props.type === 'file');
+      assert.equal(input.props.multiple, true);
+      let clicks = 0;
+      input.props.ref.current = { click() { clicks++; } };
+      items[0].props.onClick();
+      assert.equal(clicks, 1);
+      assert.equal(plus().props['aria-expanded'], false);
+    }
   }
-  assert.deepEqual(downloads, ['Markdown', 'HTML', 'PDF']);
-  props.group = { groupId: 'dm', kind: 'direct' };
-  plus().props.onClick();
-  items().find(node => text(node).includes('导出 Markdown')).props.onClick();
-  assert.deepEqual(downloads, ['Markdown', 'HTML', 'PDF', 'Markdown']);
 });
 
-test('advisor groups retain project and attachment actions without a manual skill option', () => {
-  const client = loadClient();
+test('typing @ opens member suggestions only in groups', () => {
+  for (const kind of ['group', 'direct']) {
+    const client = loadClient();
+    const props = composerProps({
+      group: { groupId: 'g1', kind, title: 'Timi' },
+      members: [{ membershipId: 'm1', botId: 'b1', groupId: 'g1' }],
+      bots: [{ botId: 'b1', name: 'Timi' }],
+    });
+    const nodes = () => walk(client.render(client.Composer, props));
+    const input = nodes().find(n => n.type === 'textarea');
+    if (kind === 'direct') assert.equal(input.props.placeholder, '给 Timi 发消息…');
+    input.props.onChange({ target: { value: '@', selectionStart: 1 } });
+    const options = nodes().filter(n => n.props.role === 'option');
+    assert.deepEqual(options.map(n => text(n)), kind === 'direct' ? [] : ['Timi']);
+  }
+});
+
+test('advisor groups retain their project path when editing settings', () => {
   const group = { ...composerProps().group, advisorWorkspaceId: 'root', workspaceCwd: '/project' };
-  const props = composerProps({ group });
-  const tree = client.render(client.Composer, props);
-  walk(tree).find(node => node.props['aria-label'] === '添加文件或执行指令').props.onClick();
-  const items = walk(client.render(client.Composer, props)).filter(node => node.props.role === 'menuitem');
-  assert.ok(!items.some(item => /技能|skill/i.test(text(item))));
-  for (const label of ['上传本地文件', '引入项目']) {
-    assert.ok(items.some(item => text(item).includes(label) && !item.props.disabled), label);
-  }
   const form = loadClient().GroupFormDialog({ group, folders: [], onSaved: noop, onClose: noop });
   assert.ok(walk(form).some(node => node.type === 'input' && node.props.value === '/project'));
 });

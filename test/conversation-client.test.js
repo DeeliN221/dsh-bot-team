@@ -102,9 +102,7 @@ test('capability gates never fall back to posting literal /new', async () => {
     const c = composer({ props: overrides }); c.type('/new'); c.key(); await tick();
     assert.equal(c.requests.length, 0); assert.equal(c.input().props.value, '/new');
     assert.ok(c.events.some(event => event.type === 'error'));
-    walk(c.render()).find(node => node.props?.className === 'bt-add-btn').props.onClick();
-    const entry = walk(c.render()).find(node => node.props?.role === 'menuitem' && text(node).includes('/new'));
-    assert.equal(entry.props.disabled, true); c.local.unmount();
+    c.local.unmount();
   }
 });
 
@@ -340,7 +338,7 @@ test('header groups export formats behind one action and keeps direct Markdown e
   }
 });
 
-test('header new and plus new share the same controller in direct and group chats', () => {
+test('header new uses the composer controller in direct and group chats', () => {
   for (const kind of ['direct', 'group']) {
     const base = loadClient(), state = fixture(base); state.groups[0] = { ...group(2), kind, botId: 'b1' };
     const local = loadClient({ state }); let page = local.render(local.BotTeamPage); const control = component(page, local.Composer).props.conversationControlRef;
@@ -416,11 +414,15 @@ test('remote new preserves history scroll; local success scrolls to its divider 
   const list = component(page, local.MessageList); assert.equal(list.props.messages.length, 1); assert.equal(list.props.conversations.length, 3); assert.equal(list.props.unreadFromSeq, null); local.unmount();
 });
 
-test('English command menu and remote-draft guidance are localized without changing draft text', () => {
+test('English attachment menu and remote-draft guidance are localized without changing draft text', () => {
   const c = composer({ locale: 'en' }); c.type('消息内容'); c.props.group = group(2); c.settle();
   assert.ok(button(c.render(), 'Use draft in current conversation')); assert.equal(c.input().props.value, '消息内容');
   walk(c.render()).find(node => node.props?.className === 'bt-add-btn').props.onClick();
-  assert.match(text(c.render()), /New conversation/); assert.match(text(c.render()), /Start a new conversation for every group member/); c.local.unmount();
+  const menu = walk(c.render()).find(node => node.props.role === 'menu');
+  assert.equal(menu.props['aria-label'], 'Add attachment');
+  assert.ok(button(menu, 'File'));
+  assert.ok(walk(menu).some(node => text(node) === 'Folder' && node.props.title.includes('Add a project')));
+  c.local.unmount();
 });
 
 function pdfText(pdf) {

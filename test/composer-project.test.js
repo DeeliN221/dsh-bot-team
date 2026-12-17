@@ -29,7 +29,7 @@ test('folder menu is available in both chat types and opens the project dialog',
     let tree = client.render(client.Composer, options);
     walk(tree).find(node => node.props?.className === 'bt-add-btn').props.onClick();
     tree = client.render(client.Composer, options);
-    const folder = walk(tree).find(node => node.props?.role === 'menuitem' && text(node).includes('引入项目'));
+    const folder = walk(tree).find(node => node.props?.role === 'menuitem' && text(node) === '文件夹');
     assert.ok(folder);
     assert.equal(folder.props.disabled, false);
     folder.props.onClick();
@@ -164,7 +164,9 @@ test('running and queued work prevents project changes; an existing project rema
     assert.equal(walk(tree).find(node => node.props?.['aria-label'] === '移除项目，恢复默认工作目录').props.disabled, true);
     walk(tree).find(node => node.props?.className === 'bt-add-btn').props.onClick();
     tree = client.render(client.Composer, options);
-    assert.equal(walk(tree).find(node => node.props?.role === 'menuitem' && text(node).includes('folder')).props.disabled, true);
+    const folder = walk(tree).find(node => node.props?.role === 'menuitem' && node.props['aria-label'] === '文件夹');
+    assert.equal(folder.props.disabled, true);
+    assert.match(text(folder), /任务进行中/);
   }
 });
 

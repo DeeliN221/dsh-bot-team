@@ -1333,7 +1333,6 @@ window.__ModuleLoader__.load({
       "↑↓ 选择 · Enter 补全 · Tab 补全 · /new 再次 Enter 执行": "↑↓ choose · Enter/Tab complete · Enter again to run /new",
       "Enter 发送 · Shift + Enter 换行 · / 选择指令": "Enter send · Shift + Enter newline · / choose a command",
       "Enter 发送 · Shift + Enter 换行 · @ 提及成员 · / 选择指令": "Enter send · Shift + Enter newline · @ mention · / choose a command",
-      "将整个聊天导出为 Markdown（包含所有会话）": "Export the entire chat as Markdown (all conversations)",
       "历史引用只包含所选消息，不会带入其他历史内容": "This quote includes only the selected message, without surrounding history",
       "开始使用": "Get started",
       "选择一个单聊或群聊开始对话": "Select a direct or group chat to start a conversation",
@@ -1441,7 +1440,6 @@ window.__ModuleLoader__.load({
       "社区": "Community",
       "插件说明、版本号与开发者信息。": "Plugin description, version, and developer information.",
       "插入 @ 提及": "Insert @ mention",
-      "插入 @ 提及，选中群成员": "Insert an @ mention and pick a group member",
       "插入模板": "Insert template",
       "查看 Bot 会话": "View Bot conversation",
       "查看会话": "View conversation",
@@ -1453,7 +1451,6 @@ window.__ModuleLoader__.load({
       "创建一个可复用的 Agent：定好它是谁、用什么模型。": "Create a reusable agent: define who it is and which model it uses.",
       "从全局 Bot 库删除「": "Delete from the global Bot library: 「",
       "从左侧「单聊」新建一个 Bot（自动获得一对一会话），或创建一个群/话题把多个 Bot 拉进来；每个 Bot 可以有自己的模型、BOT.md 人格与能力。": "Create a Bot from “Direct chat” on the left (it gets a one-on-one conversation automatically), or create a group/topic and add several Bots. Each Bot can have its own model, BOT.md persona, and capabilities.",
-      "打开 Bot Team 消息设置": "Open Bot Team message settings",
       "打开单聊": "Open direct chat",
       "待派发": "Pending dispatch",
       "单聊": "Direct chat",
@@ -1665,12 +1662,10 @@ window.__ModuleLoader__.load({
       "已从群消息中读取讨论记录。重新启动 DSH 后可使用完整详情功能。": "Discussion records were loaded from group messages. Restart DSH to enable full discussion details.",
       "已从群消息中读取辩论记录。重新启动 DSH 后可使用完整详情功能。": "Debate records were loaded from group messages. Restart DSH to enable full debate details.",
       "已载入的原始消息（{count}）": "Loaded original messages ({count})",
-      "提及成员": "Mention member",
       "添加": "Add",
       "添加成员": "Add members",
       "添加文件或 Skill": "Add file or Skill",
       "条新消息": " new messages",
-      "停止回复": "Stop reply",
       "停止讨论": "Stop discussion",
       "停止辩论": "Stop debate",
       "头像": "Avatar",
@@ -1765,9 +1760,7 @@ window.__ModuleLoader__.load({
       "执行中": "Running",
       "只读附件": "Read-only attachment",
       "只维护一个文件：先写「你是谁」，再写「你怎么做事」。建议保留「人格」「工作规范」两个小节标题，模型更容易遵循；也可以从模板库选一个人设快速起步。": "Maintain a single file: first describe “who you are”, then “how you work”. Keep the “Persona” and “Working guidelines” headings so the model follows them more reliably; you can also start quickly with a template.",
-      "指令": "Commands",
       "中断": "Interrupt",
-      "中断当前会话进行中的回复": "Interrupt the in-progress reply in this conversation",
       "重命名分组": "Rename folder",
       "重试": "Retry",
       "重试这条回复": "Retry this reply",
@@ -1949,7 +1942,8 @@ window.__ModuleLoader__.load({
       "- 成员：": "- Members: ",
       "- 导出时间：": "- Exported: ",
       "- 消息数：": "- Messages: ",
-      "添加文件或执行指令": "Add file or command",
+      "添加附件": "Add attachment",
+      "任务进行中": "Busy",
       "移除文件 {name}": "Remove file {name}",
       "例如（也可点「插入模板」选一套）：": "e.g. (or click “Insert template” to pick one):",
       "分组 {title} 操作": "Folder {title} actions",
@@ -4473,10 +4467,10 @@ window.__ModuleLoader__.load({
       addMenu: {
         position: 'absolute',
         left: 0,
-        right: 0,
+        width: 184,
+        maxWidth: '100%',
         bottom: 'calc(100% + 6px)',
         zIndex: 43,
-        maxHeight: 400,
         overflowY: 'auto',
         padding: 4,
         borderRadius: 14,
@@ -4485,57 +4479,22 @@ window.__ModuleLoader__.load({
         boxShadow: '0 18px 48px rgba(16,24,40,0.20)',
         boxSizing: 'border-box',
       },
-      addMenuGroup: {
-        padding: '5px 8px 2px',
-        marginTop: 3,
-        fontSize: 11,
-        fontWeight: 500,
-        lineHeight: '16px',
-        color: 'var(--bt-text-3)',
-      },
       addMenuItem: {
         display: 'flex',
         alignItems: 'center',
-        gap: 6,
+        gap: 10,
         width: '100%',
-        minHeight: 34,
-        padding: '6px 8px',
+        minHeight: 44,
+        padding: '8px 10px',
         border: 0,
         borderRadius: 8,
         background: 'transparent',
         color: 'var(--bt-text)',
-        fontSize: 13,
+        fontSize: 14,
         lineHeight: '20px',
         textAlign: 'left',
         cursor: 'pointer',
         boxSizing: 'border-box',
-      },
-      addMenuIcon: {
-        width: 14,
-        height: 14,
-        flex: '0 0 14px',
-        color: 'var(--bt-text-3)',
-        display: 'inline-flex',
-        alignItems: 'center',
-        justifyContent: 'center',
-      },
-      addMenuName: {
-        flex: '0 1 auto',
-        maxWidth: '40%',
-        overflow: 'hidden',
-        textOverflow: 'ellipsis',
-        whiteSpace: 'nowrap',
-        color: 'var(--bt-text)',
-      },
-      addMenuAlias: {
-        flex: '0 1 auto',
-        maxWidth: '20%',
-        overflow: 'hidden',
-        textOverflow: 'ellipsis',
-        whiteSpace: 'nowrap',
-        color: 'var(--bt-text-3)',
-        fontSize: 12,
-        lineHeight: '18px',
       },
       addMenuDesc: {
         flex: 1,
@@ -5651,8 +5610,8 @@ button.bt-discussion-tip:hover .bt-discussion-tip-text { color: var(--bt-text-2)
 .bt-root .bt-tool-btn:hover { background: var(--bt-hover) !important; filter: none; }
 .bt-root .bt-tool-btn.bt-tool-danger:hover { background: var(--bt-danger-bg) !important; }
 .bt-root .bt-add-btn:hover, .bt-root .bt-add-btn[aria-expanded="true"] { background: var(--bt-hover) !important; color: var(--bt-text) !important; }
-.bt-root .bt-add-menu { transform-origin: bottom center; }
-.bt-root .bt-add-menu-item:hover,
+.bt-root .bt-menu.bt-add-menu { transform-origin: bottom left; }
+.bt-root .bt-add-menu-item:not(:disabled):hover,
 .bt-root .bt-add-menu-item:focus { background: var(--bt-hover) !important; filter: none; outline: none; }
 .bt-root .bt-add-menu-item:focus-visible { box-shadow: inset 0 0 0 1px var(--bt-border-strong); }
 .bt-root .bt-draft-file-remove:hover { background: var(--bt-hover) !important; color: var(--bt-text-2) !important; }
@@ -10412,28 +10371,13 @@ body[data-ds-dark-theme] .bt-advisor { background:#1b1d22; color:#e4e9f1; border
       );
     }
 
-    /** Small monochrome glyphs for the DSH-style + command menu. */
+    /** Icons shared by the attachment and export menus. */
     function AddMenuGlyph({ name, size = 14 }) {
       if (name === 'file') return h(FileGlyph, { size });
-      if (name === 'mention') {
-        return h('span', { style: { fontSize: 13, fontWeight: 600, lineHeight: 1 } }, '@');
-      }
       const paths = {
         back: [h('path', { key: 'p', d: 'm12 5-5 5 5 5' })],
         next: [h('path', { key: 'p', d: 'm8 5 5 5-5 5' })],
         folder: [h('path', { key: 'p', d: 'M2.5 5a1.5 1.5 0 0 1 1.5-1.5h4l2 2h6A1.5 1.5 0 0 1 17.5 7v8a1.5 1.5 0 0 1-1.5 1.5H4A1.5 1.5 0 0 1 2.5 15Z' })],
-        stop: [h('rect', { key: 'r', x: 5, y: 5, width: 10, height: 10, rx: 2 })],
-        download: [
-          h('path', { key: 'p1', d: 'M10 3v9' }),
-          h('path', { key: 'p2', d: 'm6.5 8.5 3.5 3.5 3.5-3.5' }),
-          h('path', { key: 'p3', d: 'M4 15.5h12' }),
-        ],
-        settings: [
-          h('path', { key: 'p1', d: 'M4 6h12M4 10h12M4 14h12' }),
-          h('circle', { key: 'c1', cx: 7, cy: 6, r: 1.6, fill: 'currentColor', stroke: 'none' }),
-          h('circle', { key: 'c2', cx: 13, cy: 10, r: 1.6, fill: 'currentColor', stroke: 'none' }),
-          h('circle', { key: 'c3', cx: 9, cy: 14, r: 1.6, fill: 'currentColor', stroke: 'none' }),
-        ],
       };
       return h(
         'svg',
@@ -11154,10 +11098,6 @@ body[data-ds-dark-theme] .bt-advisor { background:#1b1d22; color:#e4e9f1; border
       onClearReply,
       onSent,
       onResize,
-      onExportMarkdown,
-      onExportHtml,
-      onExportPdf,
-      onOpenSettings,
       conversationControlRef,
       onConversationStarted,
       active = true,
@@ -11350,12 +11290,6 @@ body[data-ds-dark-theme] .bt-advisor { background:#1b1d22; color:#e4e9f1; border
         addMenu.close();
         const node = textareaRef.current;
         if (node) node.focus();
-      };
-
-      const runAddMenuAction = (action) => {
-        if (!action || action.disabled) return;
-        closeAddMenu();
-        action.run();
       };
 
       const ensureSkills = (force) => {
@@ -11603,7 +11537,7 @@ body[data-ds-dark-theme] .bt-advisor { background:#1b1d22; color:#e4e9f1; border
       };
 
       const chooseFiles = () => {
-        addMenu.close();
+        closeAddMenu();
         const node = fileInputRef.current;
         if (node && typeof node.click === 'function') node.click();
         else dispatch({ type: 'error', message: '当前浏览器不支持文件选择' });
@@ -11772,69 +11706,7 @@ body[data-ds-dark-theme] .bt-advisor { background:#1b1d22; color:#e4e9f1; border
 
       const running = members.filter((member) => state.statusByMember[member.membershipId] === 'running');
       const replyName = replyTarget ? displayNameOf(replyTarget, bots, userProfile) : '';
-      const addMenuActions = [];
-      const addMenuAction = (group, item) => addMenuActions.push({ group, ...item });
-      addMenuAction('指令', { key: 'new', label: '新建会话', alias: '/new', icon: 'add',
-        description: conversationBlockReason(group, state.capabilities) || conversationActivityHint(group) || (isDirect ? '开始新的对话上下文，历史仍可查看' : '为本群全部成员开始新会话'),
-        disabled: sending || workspaceSaving || !!conversationBlockReason(group, state.capabilities), run: () => void startConversation('menu') });
-      addMenuAction('添加', {
-        key: 'file',
-        label: '文件',
-        alias: 'file',
-        description: '上传本地文件，Bot 可按路径读取',
-        icon: 'file',
-        run: chooseFiles,
-      });
-      addMenuAction('添加', {
-        key: 'folder',
-        label: '文件夹',
-        alias: 'folder',
-        description: workspaceLocked ? '任务结束后可切换项目文件夹' : '引入项目，Bot 可在目录中检索和处理任务',
-        icon: 'folder',
-        disabled: workspaceLocked || sending || workspaceSaving,
-        run: () => setProjectDialogOpen(true),
-      });
-      if (!isDirect && memberEntries.length > 0) {
-        addMenuAction('添加', {
-          key: 'mention',
-          label: '提及成员',
-          alias: 'mention',
-          description: '插入 @ 提及，选中群成员',
-          icon: 'mention',
-          run: openMentionPicker,
-        });
-      }
-      if (running.length > 0) {
-        addMenuAction('指令', {
-          key: 'stop',
-          label: '停止回复',
-          alias: 'stop',
-          description: '中断当前会话进行中的回复',
-          icon: 'stop',
-          run: () => {
-            void api.action('message.stop', { groupId: group.groupId, expectedConversationId: currentConversationId(group) }).then(() => onSent && onSent());
-          },
-        });
-      }
-      const formats = exportFormats(onExportMarkdown, !isDirect && onExportHtml, !isDirect && onExportPdf);
-      if (formats.length) {
-        addMenuAction('指令', {
-          key: 'export', label: isDirect ? '导出 Markdown' : '导出', alias: 'export',
-          description: isDirect ? '将整个聊天导出为 Markdown（包含所有会话）' : '包含所有会话',
-          icon: 'download', submenu: !isDirect, run: onExportMarkdown,
-        });
-      }
-      if (typeof onOpenSettings === 'function') {
-        addMenuAction('指令', {
-          key: 'settings',
-          label: '消息设置',
-          alias: 'settings',
-          description: '打开 Bot Team 消息设置',
-          icon: 'settings',
-          run: onOpenSettings,
-        });
-      }
-
+      const folderDisabled = workspaceLocked || sending || workspaceSaving;
       const hint = isDirect || running.length > 0
         ? 'Enter 发送 · Shift + Enter 换行 · / 选择指令'
         : 'Enter 发送 · Shift + Enter 换行 · @ 提及成员 · / 选择指令';
@@ -11999,41 +11871,20 @@ body[data-ds-dark-theme] .bt-advisor { background:#1b1d22; color:#e4e9f1; border
                     ...addMenu.panel,
                     className: 'bt-menu bt-add-menu',
                     style: S.addMenu,
-                    'aria-label': addMenu.formats ? '导出格式' : '添加文件或执行指令',
+                    'aria-label': '添加附件',
                   },
-                  addMenu.formats ? renderExportMenu(addMenu, formats) : addMenuActions.map((item, index) => {
-                    const previous = addMenuActions[index - 1];
-                    return h(
-                      React.Fragment,
-                      { key: item.key },
-                      !previous || previous.group !== item.group
-                        ? h(
-                            'div',
-                            {
-                              style: index === 0 ? { ...S.addMenuGroup, marginTop: 0 } : S.addMenuGroup,
-                              role: 'presentation',
-                            },
-                            item.group,
-                          )
-                        : null,
-                      h(
-                        'button',
-                        {
-                          type: 'button',
-                          role: 'menuitem',
-                          className: 'bt-add-menu-item',
-                          style: { ...S.addMenuItem, ...(item.disabled ? { opacity: 0.5, cursor: 'not-allowed' } : {}) },
-                          disabled: !!item.disabled,
-                          ...(item.submenu ? addMenu.exportButton : { onClick: () => runAddMenuAction(item) }),
-                        },
-                        h('span', { style: S.addMenuIcon }, h(AddMenuGlyph, { name: item.icon, size: 14 })),
-                        h('span', { style: S.addMenuName }, item.label),
-                        h('span', { style: S.addMenuAlias }, item.alias),
-                        h('span', { style: S.addMenuDesc }, item.description),
-                        item.submenu ? h(AddMenuGlyph, { name: 'next' }) : null,
-                      ),
-                    );
-                  }),
+                  h('button', {
+                    type: 'button', role: 'menuitem', className: 'bt-add-menu-item', style: S.addMenuItem,
+                    title: '上传本地文件，Bot 可按路径读取', onClick: chooseFiles,
+                  }, h(AddMenuGlyph, { name: 'file', size: 18 }), '文件'),
+                  h('button', {
+                    type: 'button', role: 'menuitem', className: 'bt-add-menu-item',
+                    style: folderDisabled ? { ...S.addMenuItem, cursor: 'not-allowed', opacity: 1, color: 'var(--bt-text-3)' } : S.addMenuItem,
+                    disabled: folderDisabled, 'aria-label': '文件夹',
+                    title: workspaceLocked ? '任务结束后可切换项目文件夹' : '引入项目，Bot 可在目录中检索和处理任务',
+                    onClick: () => { addMenu.close(); setProjectDialogOpen(true); },
+                  }, h(AddMenuGlyph, { name: 'folder', size: 18 }), '文件夹',
+                    workspaceLocked ? h('span', { style: { ...S.addMenuDesc, color: 'var(--bt-text-2)' } }, '任务进行中') : null),
                 ),
               )
             : null,
@@ -12130,8 +11981,8 @@ body[data-ds-dark-theme] .bt-advisor { background:#1b1d22; color:#e4e9f1; border
                 type: 'button',
                 className: 'bt-add-btn',
                 style: S.addButton,
-                title: '添加文件或执行指令',
-                'aria-label': '添加文件或执行指令',
+                title: '添加附件',
+                'aria-label': '添加附件',
                 ...addMenu.trigger,
                 onClick: () => {
                   setPicker(null);
@@ -15007,20 +14858,6 @@ body[data-ds-dark-theme] .bt-advisor { background:#1b1d22; color:#e4e9f1; border
                     replyTarget,
                     userProfile,
                     onClearReply: () => setReplyTarget(null),
-                    onExportMarkdown: () => {
-                      void exportMarkdown();
-                    },
-                    onExportHtml: activeIsDirect
-                      ? null
-                      : () => {
-                          void exportHtml();
-                        },
-                    onExportPdf: activeIsDirect
-                      ? null
-                      : () => {
-                          void exportPdf();
-                        },
-                    onOpenSettings: () => dispatch({ type: 'dialog', dialog: { kind: 'settings' } }),
                     onResize: () => {
                       if (!scrollStateRef.current.stick) return;
                       const node = timelineRef.current;

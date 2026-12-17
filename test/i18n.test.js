@@ -155,7 +155,7 @@ test('English chrome translates while message, name and title content stays verb
     });
     const textarea = walk(composer).find((node) => node.type === 'textarea');
     assert.equal(textarea.props.placeholder, 'Send 取消群 a message…');
-    assert.ok(walk(composer).some((node) => node.props && node.props.title === 'Add file or command'), 'add-file tooltip is translated');
+    assert.ok(walk(composer).some((node) => node.props && node.props.title === 'Add attachment'), 'attachment tooltip is translated');
   } finally {
     client.setTestLocale('zh');
   }
