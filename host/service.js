@@ -85,6 +85,10 @@ const PERSONA_KINDS = new Set(['bot', 'soul', 'agent']);
 const MAX_MESSAGE_ATTACHMENTS = 10;
 const MAX_ATTACHMENT_BYTES = 32 * 1024 * 1024;
 const ATTACHMENT_ID_RE = /^sha256:[0-9a-f]{64}$/;
+const LIGHT_READY_TIMEOUT_MS = 400;
+const CHAT_BLOCKER_TIMEOUT_MS = 350;
+const USAGE_CACHE_TTL_MS = 5000;
+const HEALTH_CACHE_TTL_MS = 2000;
 
 const BOT_COLORS = ['#2f7ed8', '#8b5cf6', '#0d9488', '#d97706', '#db2777', '#4f46e5', '#65a30d', '#dc2626'];
 
@@ -153,12 +157,29 @@ export class BotTeamService {
     this.workspaceChanges = new Set();
     this.workspaceOperations = new Map();
     this.modelCatalogCache = null;
+    this.modelCatalogInflight = null;
     this.smokeState = null;
+    this.usageCache = new Map();
+    this.usageBuilding = null;
+    this.usageEpoch = 0;
+    this.usageSeedQueue = [];
+    this.usageSeedTimer = null;
+    this.healthCache = null;
+    this.healthCacheAt = 0;
+    this.healthInflight = null;
+    this.idempotencyLocks = new Map();
     this.routeDispose = registerRoutes(ctx, this);
     this.toolDispose = null;
     this.disposed = false;
     this.isReady = false;
+    this.baseReady = false;
     this.onBeforeReady = null;
+    this.lightProgress = { phase: 'starting', native: false, identity: false };
+    this.lightReady = new Promise((resolve, reject) => {
+      this.resolveLightReady = resolve;
+      this.rejectLightReady = reject;
+    });
+    this.lightReady.catch(() => {});
 
     this.ready = this.init();
     // Update detection is independent of chat startup and never delays ready.
@@ -169,7 +190,16 @@ export class BotTeamService {
   }
 
   async init() {
-    this.repo = await openRepository(this.ctx, this.logger, spec => openPluginStorageDomain(this.ctx.storageDomain, spec, this.logger));
+    try {
+      return await this.initialize();
+    } catch (error) {
+      this.rejectLightReady(error);
+      throw error;
+    }
+  }
+
+  async initialize() {
+    this.repo = this.instrumentRepository(await openRepository(this.ctx, this.logger, spec => openPluginStorageDomain(this.ctx.storageDomain, spec, this.logger)));
     const migration = await this.repo.runMigrations();
     if (migration.applied.length > 0) {
       this.logger?.info?.('bot-team: migrated domain records to schema v' + migration.version);
@@ -212,7 +242,8 @@ export class BotTeamService {
       bus: this.bus,
       config: this.config,
       logger: this.logger,
-      quotaGuard: (groupId) => this.checkQuota(groupId),
+      quotaGuard: (groupId, options) => this.checkQuota(groupId, options),
+      messageWriteHook: (groupId, message, previousUsage) => this.recordSettledUsage(groupId, message, previousUsage),
       discussionGuard: (discussion) => this.assertDiscussionNativeIdle(discussion),
       workspaceGuard: (groupId) => this.assertWorkspaceStable(groupId),
       taskAgreement: task => this.taskAgreement(task),
@@ -230,18 +261,16 @@ export class BotTeamService {
       config: this.config,
       logger: this.logger,
     });
-    await this.personas.preload(this.repo.allBots().map((bot) => bot.botId));
-    await this.pool.ready;
-    await this.engine.recoverNativeSessions();
-    this.visibility = new BotSessionVisibility({
-      ctx: this.ctx, repo: this.repo, logger: this.logger,
-      isBusy: sessionId => this.engine.activeBySession.has(sessionId),
-    });
-    await this.visibility.ready;
-    if (typeof this.onBeforeReady === 'function') {
-      try { await this.onBeforeReady(); }
-      catch (error) { this.logger?.warn?.('bot-team: identity lineage warmup failed: ' + String(error?.message || error)); }
+    // Lightweight projections only need the repository and in-memory engine.
+    // Persona files, native recovery and identity warmup still gate writes.
+    if (!this.disposed) {
+      this.baseReady = true;
+      this.lightProgress.phase = 'warming-native';
+      this.resolveLightReady(true);
     }
+    if (!this.disposed) this.scheduleUsageSeed();
+    await this.personas.preload(this.repo.allBots().map((bot) => bot.botId));
+    await this.warmup();
     if (!this.disposed) this.isReady = true;
     this.logger?.info?.(`bot-team: ready (domain bot_team, bots=${this.repo.bots.size}, groups=${this.repo.groups.size})`);
 
@@ -251,6 +280,73 @@ export class BotTeamService {
       });
     }
     return this;
+  }
+
+  warmup() {
+    if (!this.warmupPromise) {
+      this.warmupPromise = this.performWarmup();
+      this.warmupPromise.catch(() => {});
+    }
+    return this.warmupPromise;
+  }
+
+  async performWarmup() {
+    try {
+      await this.pool.ready;
+      if (this.lightProgress) this.lightProgress.native = true;
+      await this.engine.recoverNativeSessions();
+    } catch (error) {
+      this.rejectLightReady(error);
+      throw error;
+    }
+    this.visibility = new BotSessionVisibility({
+      ctx: this.ctx, repo: this.repo, logger: this.logger,
+      isBusy: sessionId => this.engine.activeBySession.has(sessionId),
+    });
+    await this.visibility.ready;
+    if (typeof this.onBeforeReady === 'function') {
+      try { await this.onBeforeReady(); }
+      catch (error) { this.logger?.warn?.('bot-team: identity lineage warmup failed: ' + String(error?.message || error)); }
+    }
+    if (this.lightProgress) {
+      this.lightProgress.identity = true;
+      this.lightProgress.phase = 'ready';
+    }
+  }
+
+  scheduleUsageSeed() {
+    for (const groupId of this.repo?.groups?.keys?.() || []) this.queueUsageSeed(groupId);
+    this.pumpUsageSeed();
+  }
+
+  queueUsageSeed(groupId) {
+    if (!groupId) return;
+    const entry = this.quotaCache?.get(groupId);
+    if (this.usageCache?.has(groupId) && entry?.dayStartMs === this.quotaDayStartMs()) return;
+    this.usageSeedQueue ??= [];
+    if (!this.usageSeedQueue.includes(groupId)) this.usageSeedQueue.push(groupId);
+  }
+
+  pumpUsageSeed() {
+    if (this.usageSeedTimer || this.disposed || !this.usageSeedQueue?.length) return;
+    const step = () => {
+      this.usageSeedTimer = null;
+      if (this.disposed) return;
+      const groupId = this.usageSeedQueue.shift();
+      if (groupId !== undefined && this.repo?.getGroup?.(groupId)) {
+        try {
+          this.scanGroupUsage?.(groupId);
+        } catch (error) {
+          this.logger?.warn?.('bot-team: usage seed failed for ' + groupId + ': ' + String(error?.message || error));
+        }
+      }
+      if (this.usageSeedQueue.length > 0) {
+        this.usageSeedTimer = setImmediate(step);
+        this.usageSeedTimer.unref?.();
+      }
+    };
+    this.usageSeedTimer = setImmediate(step);
+    this.usageSeedTimer.unref?.();
   }
 
   conversationState(groupId) {
@@ -289,7 +385,7 @@ export class BotTeamService {
     if (expected !== state.currentConversationId) throw new ServiceError('stale-conversation', '聊天已开始新会话，草稿已保留', state);
   }
 
-  async conversationBlockers(groupId, { ownChange = false } = {}) {
+  localConversationBlockers(groupId, { ownChange = false } = {}) {
     const blockers = [];
     const add = (code, message) => blockers.push({ code, kind: 'chat', groupId, message });
     if (!ownChange && this.conversationChanges?.has(groupId)) add('conversation-changing', '正在新建会话');
@@ -299,6 +395,12 @@ export class BotTeamService {
     if (this.engine?.hasPendingWork?.(groupId)) add('execution-settling', '执行结果尚未保存完成');
     if (this.repo?.activeDiscussionOf?.(groupId)) add('discussion-running', '讨论尚未结束');
     if (this.pool?.isPreparingGroup?.(groupId)) add('agent-preparing', 'Bot 正在准备会话');
+    return blockers;
+  }
+
+  async conversationBlockers(groupId, { ownChange = false } = {}) {
+    const blockers = this.localConversationBlockers(groupId, { ownChange });
+    const add = (code, message) => blockers.push({ code, kind: 'chat', groupId, message });
     const capability = this.conversationCapability();
     if (!capability.supported) add('native-capability-unavailable', capability.reason || '宿主无法验证后台工作状态');
     else {
@@ -412,29 +514,80 @@ export class BotTeamService {
       const filtered = all.filter((item) => item.ordinal < before);
       const conversations = filtered.slice(-limit);
       return json({ ok: true, groupId, conversations, hasMore: filtered.length > conversations.length, nextBeforeOrdinal: conversations[0]?.ordinal ?? null, ...this.conversationState(groupId) });
-    });
+    }, request?.signal, { light: true });
   }
 
   // ── HTTP handlers ────────────────────────────────────────────────────────
-  async withReady(operation, signal) {
+  async waitForLightReady(signal, timeoutMs = LIGHT_READY_TIMEOUT_MS) {
+    if (this.baseReady) return true;
+    const abortError = () => signal?.reason ?? Object.assign(new Error('request aborted'), { name: 'AbortError' });
+    if (signal?.aborted) throw abortError();
+    let timer;
+    let onAbort;
     try {
-      await this.ready;
+      const timeout = new Promise((resolve) => {
+        timer = setTimeout(() => resolve(false), Math.max(0, timeoutMs));
+        timer.unref?.();
+      });
+      const aborted = signal
+        ? new Promise((_, reject) => {
+            onAbort = () => reject(abortError());
+            signal.addEventListener('abort', onAbort, { once: true });
+          })
+        : new Promise(() => {});
+      // Test fixtures may provide only a resolved `ready` promise.
+      const light = this.lightReady || (this.ready ? this.ready.then(() => true) : Promise.resolve(false));
+      return (await Promise.race([light, timeout, aborted])) === true;
+    } finally {
+      if (timer) clearTimeout(timer);
+      if (onAbort) signal.removeEventListener('abort', onAbort);
+    }
+  }
+
+  async withReady(operation, signal, { light = false } = {}) {
+    try {
+      if (light) {
+        const ready = await this.waitForLightReady(signal, LIGHT_READY_TIMEOUT_MS);
+        if (!ready) {
+          return json({
+            ...fail('not-ready', '服务仍在启动，请稍后重试'),
+            error: {
+              code: 'not-ready',
+              message: '服务仍在启动，请稍后重试',
+              details: { retryable: true, progress: { ...this.lightProgress } },
+            },
+          }, 503);
+        }
+      } else {
+        await this.ready;
+      }
       return await operation();
     } catch (error) {
       if (signal?.aborted) throw signal.reason ?? error;
       const code = error instanceof ServiceError ? error.code : 'not-ready';
-      const status = code === 'not-ready' ? 503 : 400;
-      return json(fail(code, String(error && error.message ? error.message : error)), status);
+      const retryable = code === 'not-ready' || error?.details?.retryable === true;
+      const status = retryable ? 503
+        : code === 'not-found' ? 404
+          : (code === 'request-conflict' || code === 'conversation-busy' || code === 'conversation-changing' || code === 'workspace-changing' || code === 'execution-running' || code === 'execution-settling' || code === 'discussion-running' || code === 'agent-preparing') ? 409
+            : 400;
+      const body = fail(code, String(error && error.message ? error.message : error));
+      if (error && typeof error === 'object' && error.details !== undefined) body.error.details = error.details;
+      if (code === 'not-ready' && body.error.details === undefined) {
+        body.error.details = { retryable: true, progress: { ...this.lightProgress } };
+      }
+      return json(body, status);
     }
   }
 
-  handleHealth() {
-    return this.withReady(() => json(this.healthPayload()));
+  handleHealth(request) {
+    return this.withReady(() => json(this.healthPayload({ allowScan: false })), request?.signal, { light: true });
   }
 
   handleBootstrap(request) {
-    const view = request && new URL(request.url).searchParams.get('view');
-    if (view === 'navigation' || view === 'sidebar') {
+    const url = request ? new URL(request.url) : null;
+    const view = url?.searchParams.get('view');
+    const signal = request?.signal;
+    if (view === 'navigation') {
       return this.withReady(() => json({
         ok: true,
         capabilities: { advisorWorkspace: true },
@@ -442,31 +595,185 @@ export class BotTeamService {
           defaultLanding: this.config.defaultLanding,
           advisorWorkspacePath: this.config.advisorWorkspacePath ?? null,
         },
-        ...(view === 'sidebar' ? this.sidebarIndex() : {
-          groups: this.groupChats().filter(g => g.advisorWorkspaceId).map(({ advisorWorkspaceId }) => ({ advisorWorkspaceId })),
-        }),
-      }));
+        groups: this.groupChats().filter(g => g.advisorWorkspaceId).map(({ advisorWorkspaceId }) => ({ advisorWorkspaceId })),
+      }), signal, { light: true });
     }
-    return this.withReady(async () => json(await this.bootstrapPayload()));
+    if (view === 'sidebar') {
+      return this.withReady(() => json({ ok: true, ...this.sidebarPayload() }), signal, { light: true });
+    }
+    if (view === 'chat') {
+      return this.withReady(async () => {
+        const groupId = url.searchParams.get('groupId') || '';
+        if (!this.repo.getGroup(groupId)) return json(fail('not-found', `群 ${groupId} 不存在`), 404);
+        return json({ ok: true, ...await this.chatPayload(groupId, url.searchParams) });
+      }, signal, { light: true });
+    }
+    if (view === 'models') {
+      return this.withReady(async () => json({ ok: true, view: 'models', modelCatalog: await this.getModelCatalog() }), signal, { light: true });
+    }
+    if (view === 'settings') {
+      return this.withReady(() => json({ ok: true, ...this.settingsPayload() }), signal, { light: true });
+    }
+    if (view === 'usage') {
+      return this.withReady(() => json({ ok: true, ...this.usagePayload() }), signal, { light: true });
+    }
+    // Unknown views fall back to the legacy full payload (old Host behaviour).
+    return this.withReady(async () => json(await this.bootstrapPayload()), signal);
   }
 
-  // Navigation never needs session probes, message history, tasks or model discovery.
-  sidebarIndex() {
+  configPayload() {
     return {
-      bots: this.repo.allBots().map(({ botId, name, avatar, createdAt }) => ({ botId, name, avatar, createdAt })),
-      groups: this.repo.allGroups().map(group => {
-        const { groupId, kind, botId, title, avatar, folderId, order, createdAt, advisorWorkspaceId } = group;
-        const last = this.repo.lastMessageOf(groupId);
-        return {
-          groupId, kind, botId, title, avatar, folderId, order, createdAt, advisorWorkspaceId,
-          memberCount: advisorWorkspaceId ? this.repo.membersOf(groupId).length : undefined,
-          running: this.engine.isRunning(groupId),
-          topic: !last && group.topic ? group.topic.slice(0, 240) : undefined,
-          lastMessage: last ? this.messagePreview(last) : null,
-        };
-      }),
-      folders: this.repo.allFolders().map(({ folderId, title, order, createdAt }) => ({ folderId, title, order, createdAt })),
+      maxParallelTurns: this.config.maxParallelTurns,
+      maxContextMessages: this.config.maxContextMessages,
+      dataDir: this.config.dataDir,
+      personasDir: this.config.botsDir,
+      defaultCwd: this.config.defaultCwd,
+      advisorWorkspacePath: this.config.advisorWorkspacePath ?? null,
+      botSandbox: this.config.botSandbox,
+      botApprovalPolicy: this.config.botApprovalPolicy,
+      dailyTokenBudget: this.config.dailyTokenBudget,
+      defaultLanding: this.config.defaultLanding,
+      resultMode: this.config.resultMode,
+      schemaVersion: this.repo.schemaVersion(),
     };
+  }
+
+  capabilitiesPayload() {
+    const capability = this.conversationCapability();
+    return {
+      conversations: capability.supported,
+      expectedConversationId: true,
+      advisorWorkspace: true,
+      views: { sidebar: true, chat: true, models: true, settings: true, usage: true },
+      sendIdempotency: true,
+      sseCursor: true,
+      conversationCapability: capability.supported ? { conversations: true } : { conversations: false, reason: capability.reason || '会话存储尚未就绪' },
+    };
+  }
+
+  membersPayload(members) {
+    const source = members || [...this.repo.members.values()];
+    return source.map((member) => ({
+      ...member,
+      currentSessionId: isCurrentMemberSession(this.repo, member) ? member.sessionId : null,
+      running: this.engine.running.has(member.membershipId),
+    }));
+  }
+
+  sidebarPayload() {
+    const groups = this.repo.allGroups().map((group) => {
+      const { groupId } = group;
+      const state = this.conversationState(groupId);
+      const members = this.repo.membersOf(groupId);
+      const last = this.repo.lastMessageOf(groupId);
+      const advisorWorkspaceId = group.advisorWorkspaceId ?? null;
+      return {
+        groupId, kind: group.kind, botId: group.botId, title: group.title, avatar: group.avatar,
+        folderId: group.folderId, order: group.order, createdAt: group.createdAt,
+        advisorWorkspaceId,
+        ...(advisorWorkspaceId ? { memberCount: members.length } : {}),
+        ...state,
+        memberIds: members.map((member) => member.membershipId),
+        running: this.engine.isRunning(groupId),
+        ...(!last && group.topic ? { topic: String(group.topic).slice(0, 240) } : {}),
+        lastMessage: last ? this.messagePreview(last) : null,
+      };
+    });
+    return {
+      view: 'sidebar',
+      capabilities: this.capabilitiesPayload(),
+      config: this.configPayload(),
+      bots: this.repo.allBots(),
+      groups,
+      folders: this.repo.allFolders().map(({ folderId, title, order, createdAt }) => ({ folderId, title, order, createdAt })),
+      directGroupCount: [...this.repo.groups.values()].filter(isDirectGroup).length,
+      members: this.membersPayload(),
+      plugin: PLUGIN_INFO,
+      chatDisplaySettings: this.getChatDisplaySettings(),
+      updateInfo: this.updateChecker?.snapshot(),
+      smoke: this.smokeState,
+    };
+  }
+
+  lightConversationBlockers(groupId) {
+    const blockers = this.localConversationBlockers(groupId);
+    const capability = this.conversationCapability();
+    if (!capability.supported) {
+      blockers.push({ code: 'native-capability-unavailable', kind: 'chat', groupId, message: capability.reason || '宿主无法验证后台工作状态' });
+      return { status: 'unavailable', blockers };
+    }
+    // Native observe can block for seconds; chat reads never wait for it.
+    return blockers.length ? { status: 'known', blockers } : { status: 'checking', blockers: [] };
+  }
+
+  async chatPayload(groupId, params) {
+    const group = this.repo.getGroup(groupId);
+    const state = this.conversationState(groupId);
+    const members = this.repo.membersOf(groupId);
+    const discussions = (this.repo.discussionsOf?.(groupId) || []).filter((item) => this.isCurrentRecord(item));
+    const activeDiscussion = discussions.find(isDiscussionActive) || null;
+    const latestDiscussion = discussions[0] || null;
+    const check = this.lightConversationBlockers(groupId);
+    const canStartConversation = check.status === 'known' ? check.blockers.length === 0 : null;
+    const page = this.messagesPagePayload(groupId, params);
+    return {
+      view: 'chat',
+      groupId,
+      group: {
+        ...group,
+        ...state,
+        memberIds: members.map((member) => member.membershipId),
+        running: this.engine.isRunning(groupId),
+        activeDiscussion,
+        latestDiscussion,
+        tasks: this.listTasks(groupId, { includeClosed: true, limit: 100 }),
+        queue: this.engine.queueSnapshot(groupId),
+      },
+      members: this.membersPayload(members),
+      conversation: {
+        ...state,
+        canStartConversation,
+        conversationBlockers: check.blockers,
+        blockersStatus: check.status,
+      },
+      capabilities: this.capabilitiesPayload(),
+      chatDisplaySettings: this.getChatDisplaySettings(),
+      config: this.configPayload(),
+      messagesPage: {
+        messages: page.messages,
+        hasMore: page.hasMore,
+        conversationBoundaries: page.conversationBoundaries,
+        running: page.running,
+      },
+    };
+  }
+
+  settingsPayload() {
+    const healthFresh = this.healthCache && Date.now() - this.healthCacheAt < HEALTH_CACHE_TTL_MS;
+    return {
+      view: 'settings',
+      config: this.configPayload(),
+      plugin: PLUGIN_INFO,
+      chatDisplaySettings: this.getChatDisplaySettings(),
+      updateInfo: this.updateChecker?.snapshot(),
+      smoke: this.smokeState,
+      ...(healthFresh ? { health: this.healthPayload({ allowScan: false }) } : {}),
+    };
+  }
+
+  usagePayload() {
+    const usage = {};
+    for (const groupId of this.repo.groups.keys()) {
+      const cached = this.usageCache.get(groupId);
+      if (cached) {
+        usage[groupId] = { inputTokens: cached.inputTokens, outputTokens: cached.outputTokens, totalTokens: cached.totalTokens };
+      } else {
+        usage[groupId] = { pending: true };
+        this.queueUsageSeed(groupId);
+      }
+    }
+    this.pumpUsageSeed();
+    return { view: 'usage', usage };
   }
 
   messagePreview(message) {
@@ -564,35 +871,61 @@ export class BotTeamService {
     };
   }
 
+  messagesPagePayload(groupId, params) {
+    const limitRaw = Number(params?.get?.('limit'));
+    const limit = Number.isInteger(limitRaw) && limitRaw > 0 ? Math.min(limitRaw, 300) : 200;
+    const parseSeq = (value) => {
+      if (value === null || value === undefined || value === '') return undefined;
+      const parsed = Number(value);
+      return Number.isFinite(parsed) ? parsed : undefined;
+    };
+    const afterRaw = parseSeq(params?.get?.('afterSeq'));
+    const beforeRaw = parseSeq(params?.get?.('beforeSeq'));
+    let messages;
+    let hasMore;
+    if (typeof this.repo.messagesPage === 'function') {
+      ({ messages, hasMore } = this.repo.messagesPage(groupId, {
+        limit,
+        ...(afterRaw === undefined ? {} : { afterSeq: afterRaw }),
+        ...(beforeRaw === undefined ? {} : { beforeSeq: beforeRaw }),
+      }));
+    } else {
+      const all = this.repo.messagesOf(groupId);
+      let start = 0;
+      let end = all.length;
+      if (afterRaw !== undefined) {
+        let lo = 0; let hi = all.length;
+        while (lo < hi) { const mid = (lo + hi) >> 1; if (all[mid].seq <= afterRaw) lo = mid + 1; else hi = mid; }
+        start = lo;
+      }
+      if (beforeRaw !== undefined) {
+        let lo = start; let hi = all.length;
+        while (lo < hi) { const mid = (lo + hi) >> 1; if (all[mid].seq < beforeRaw) lo = mid + 1; else hi = mid; }
+        end = Math.min(end, lo);
+      }
+      if (end < start) end = start;
+      const count = end - start;
+      hasMore = count > limit;
+      const from = hasMore ? end - limit : start;
+      messages = all.slice(from, end);
+    }
+    return {
+      groupId,
+      messages,
+      hasMore,
+      ...this.conversationState(groupId),
+      conversationBoundaries: this.messageConversationBoundaries(groupId, messages, { beforeSeq: beforeRaw, afterSeq: afterRaw }),
+      running: this.engine.isRunning(groupId),
+    };
+  }
+
   handleMessages(request) {
     return this.withReady(() => {
       const url = new URL(request.url);
       const groupId = url.searchParams.get('groupId') || '';
       if (!this.repo.getGroup(groupId)) return json(fail('not-found', `群 ${groupId} 不存在`), 404);
-      const limitRaw = Number(url.searchParams.get('limit'));
-      const limit = Number.isInteger(limitRaw) && limitRaw > 0 ? Math.min(limitRaw, 300) : 200;
-      const parseSeq = (value) => {
-        if (value === null || value === undefined || value === '') return undefined;
-        const parsed = Number(value);
-        return Number.isFinite(parsed) ? parsed : undefined;
-      };
-      const afterRaw = parseSeq(url.searchParams.get('afterSeq'));
-      const beforeRaw = parseSeq(url.searchParams.get('beforeSeq'));
-      let messages = this.repo.messagesOf(groupId);
-      if (afterRaw !== undefined) messages = messages.filter((message) => message.seq > afterRaw);
-      if (beforeRaw !== undefined) messages = messages.filter((message) => message.seq < beforeRaw);
-      const hasMore = messages.length > limit;
-      messages = messages.slice(-limit);
-      return json({
-        ok: true,
-        groupId,
-        messages,
-        hasMore,
-        ...this.conversationState(groupId),
-        conversationBoundaries: this.messageConversationBoundaries(groupId, messages, { beforeSeq: beforeRaw, afterSeq: afterRaw }),
-        running: this.engine.isRunning(groupId),
-      });
-    });
+      return json({ ok: true, ...this.messagesPagePayload(groupId, url.searchParams) });
+    }, request?.signal, { light: true });
   }
 
   /** Export one group timeline as a self-contained PDF (subset CJK font). */
@@ -732,27 +1065,89 @@ export class BotTeamService {
         });
         return json(fail('sse-error', String(error && error.message ? error.message : error)), 500);
       }
-    });
+    }, request?.signal, { light: true });
   }
 
   createEventStream(request, groupId) {
       const self = this;
       const encoder = new TextEncoder();
+      const url = new URL(request.url);
+      const afterCursor = url.searchParams.get('after') || request.headers?.get?.('last-event-id') || '';
       let closed = false;
       let unsubscribe = () => {};
       let heartbeat;
       let controllerRef;
+      let onAbort;
+      // Per-connection bounded queue. When the consumer cannot keep up, frames
+      // are dropped and a single resync frame tells the client to refetch.
+      const MAX_PENDING = 200;
+      const pending = [];
+      let resyncNeeded = false;
 
       const cleanup = () => {
         if (closed) return;
         closed = true;
+        pending.length = 0;
         try {
           unsubscribe();
         } catch {
           /* noop */
         }
         if (heartbeat) clearInterval(heartbeat);
+        if (onAbort) request.signal.removeEventListener('abort', onAbort);
       };
+
+      const flush = () => {
+        if (closed || !controllerRef) return;
+        if (resyncNeeded && pending.length === 0) {
+          resyncNeeded = false;
+          const issued = self.bus.issueCursor();
+          pending.push({
+            type: 'resync',
+            groupId,
+            reason: 'queue-overflow',
+            groups: [groupId],
+            epoch: self.bus.epoch,
+            eventSeq: issued.eventSeq,
+            cursor: issued.cursor,
+            at: now(),
+          });
+        }
+        while (pending.length > 0 && !closed) {
+          const desired = controllerRef.desiredSize;
+          if (desired !== null && desired !== undefined && desired <= 0) break;
+          const frame = pending.shift();
+          try {
+            const cursorLine = frame.cursor ? `id: ${frame.cursor}\n` : '';
+            controllerRef.enqueue(encoder.encode(`event: ${frame.type}\n${cursorLine}data: ${JSON.stringify(frame)}\n\n`));
+          } catch {
+            cleanup();
+            return;
+          }
+        }
+      };
+
+      const enqueueFrame = (frame) => {
+        if (closed) return;
+        if (resyncNeeded) {
+          flush();
+          return;
+        }
+        if (pending.length >= MAX_PENDING) {
+          pending.length = 0;
+          resyncNeeded = true;
+          return;
+        }
+        pending.push(frame);
+        flush();
+      };
+
+      const localFrame = (frame) => ({
+        ...frame,
+        groupId,
+        ...self.bus.issueCursor(),
+        at: now(),
+      });
 
       const stream = new ReadableStream({
         start(controller) {
@@ -760,50 +1155,63 @@ export class BotTeamService {
           // source object, not the service — capture the service explicitly.
           const service = self;
           controllerRef = controller;
-          const write = (frame) => {
-            if (closed) return;
-            try {
-              controller.enqueue(
-                encoder.encode(`event: ${frame.type}\ndata: ${JSON.stringify(frame)}\n\n`),
-              );
-            } catch {
-              cleanup();
-            }
-          };
+          const write = (frame) => enqueueFrame(frame);
           unsubscribe = service.bus.subscribe(groupId, write);
-          write({
+          // Replay before hello so the client applies missed state and then gets
+          // a fresh baseline with the newest cursor.
+          const after = afterCursor;
+          if (after) {
+            const replay = service.bus.replay(groupId, after);
+            if (replay.ok) {
+              for (const frame of replay.frames) enqueueFrame(frame);
+            } else {
+              const issued = service.bus.issueCursor();
+              enqueueFrame({
+                type: 'resync',
+                groupId,
+                reason: replay.resync,
+                groups: replay.groups || [groupId],
+                epoch: service.bus.epoch,
+                eventSeq: issued.eventSeq,
+                cursor: issued.cursor,
+                at: now(),
+              });
+            }
+          }
+          enqueueFrame(localFrame({
             type: 'hello',
-            groupId,
             seq: service.bus.seqOf(groupId),
-            at: now(),
             running: service.engine.isRunning(groupId),
             chatDisplaySettings: service.getChatDisplaySettings(),
+            epoch: service.bus.epoch,
             ...service.conversationState(groupId),
-          });
+          }));
           // Push current member statuses so a reconnecting page is consistent.
           for (const member of service.repo.membersOf(groupId)) {
-            write({
+            enqueueFrame(localFrame({
               type: 'member.status',
               membershipId: member.membershipId,
               status: service.engine.running.has(member.membershipId) ? 'running' : 'idle',
-            });
+            }));
           }
           heartbeat = setInterval(() => {
-            if (closed) return;
+            if (closed || controller.desiredSize <= 0 || pending.length) return;
             try {
               controller.enqueue(encoder.encode(': ping\n\n'));
             } catch {
               cleanup();
             }
           }, 15000);
-          request.signal.addEventListener('abort', () => {
+          heartbeat.unref?.();
+          onAbort = () => {
             cleanup();
-            try {
-              controller.close();
-            } catch {
-              /* noop */
-            }
-          });
+            try { controller.close(); } catch { /* already closed */ }
+          };
+          if (request.signal.aborted) onAbort();
+          else request.signal.addEventListener('abort', onAbort, { once: true });
+        },
+        pull() {
+          flush();
         },
         cancel() {
           cleanup();
@@ -2260,6 +2668,7 @@ export class BotTeamService {
       updatedAt: now(),
     };
     await this.repo.putGroup(group);
+    this.initUsageCachesForNewGroup(group.groupId);
     this.logger?.info?.(`bot-team: created group ${group.groupId} "${title}"`);
     return this.repo.getGroup(group.groupId);
   }
@@ -2369,6 +2778,7 @@ export class BotTeamService {
         direct.groupId = newId('grp');
       }
       await this.repo.putGroup(direct);
+      this.initUsageCachesForNewGroup(direct.groupId);
     } else {
       let changed = false;
       if (direct.title !== bot.name) { direct.title = bot.name; changed = true; }
@@ -2676,8 +3086,24 @@ export class BotTeamService {
     if (text === '/new') throw new ServiceError('command-required', '请使用新建会话指令入口');
     if (/^[/]new\s/.test(text)) throw new ServiceError('invalid-command', '请单独发送 /new');
     this.assertExpectedConversation(groupId, input.expectedConversationId);
+    let requestId;
+    if (input.requestId !== undefined) {
+      if (typeof input.requestId !== 'string' || !input.requestId.trim() || input.requestId.length > 200) {
+        throw new ServiceError('invalid-input', '消息 requestId 无效');
+      }
+      requestId = input.requestId.trim();
+    }
     const attachments = this.normalizeMessageAttachments(input.attachments);
     if (!text && attachments.length === 0) throw new ServiceError('invalid-input', '消息不能为空');
+    const replyTo = typeof input.replyTo === 'string' && input.replyTo ? input.replyTo : null;
+    const requestDigest = requestId ? createHash('sha256').update(JSON.stringify({
+      groupId,
+      conversationId: currentConversationId(this.repo, groupId),
+      text,
+      mentions: Array.isArray(input.mentions) ? input.mentions.filter((value) => typeof value === 'string') : [],
+      replyTo,
+      attachments,
+    })).digest('hex') : undefined;
     const groupMembers = this.repo.membersOf(groupId);
     let mentions = Array.isArray(input.mentions)
       ? input.mentions.filter((value) => typeof value === 'string')
@@ -2691,8 +3117,11 @@ export class BotTeamService {
     } else if (mentions.length === 0) {
       mentions = parseMentionsFromText(this.repo, groupId, text);
     }
-    const replyTo = typeof input.replyTo === 'string' && input.replyTo ? input.replyTo : null;
-    return this.engine.postHumanMessage({ groupId, text, mentions, replyTo, attachments, expectedConversationId: input.expectedConversationId ?? currentConversationId(this.repo, groupId) });
+    return this.engine.postHumanMessage({
+      groupId, text, mentions, replyTo, attachments,
+      expectedConversationId: input.expectedConversationId ?? currentConversationId(this.repo, groupId),
+      ...(requestId ? { requestId, requestDigest } : {}),
+    });
   }
 
   async deleteMessage(input) {
@@ -2767,6 +3196,20 @@ export class BotTeamService {
     if (this.modelCatalogCache && Date.now() - this.modelCatalogCache.at < 60000) {
       return this.modelCatalogCache.value;
     }
+    if (this.modelCatalogInflight) return this.modelCatalogInflight;
+    const run = this.loadModelCatalog()
+      .then((value) => {
+        this.modelCatalogCache = { at: Date.now(), value };
+        return value;
+      })
+      .finally(() => {
+        if (this.modelCatalogInflight === run) this.modelCatalogInflight = null;
+      });
+    this.modelCatalogInflight = run;
+    return run;
+  }
+
+  async loadModelCatalog() {
     let value = null;
     const controller = this.ctx.get('sessionController');
     if (controller && typeof controller.modelCatalog === 'function') {
@@ -2825,22 +3268,124 @@ export class BotTeamService {
         value = { default: null, groups: [], failures: [] };
       }
     }
-    this.modelCatalogCache = { at: Date.now(), value };
     return value;
   }
 
-  /** Per-group usage guard: daily token budget, reset at local midnight. */
-  checkQuota(groupId) {
+  // Usage snapshots serve display only. Invalidate them when a repository
+  // change is visible, rather than estimating the effect of a queued write.
+  instrumentRepository(repo) {
+    if (!repo || repo.__usageObserved) return repo;
+    const service = this;
+    const originalAppend = repo.appendMessage;
+    const originalPutStrict = repo.putMessageStrict;
+    const affectsUsage = (message, previous) => message?.usage != null || previous?.usage != null ||
+      ((previous === message || message?.author?.type === 'bot') && message && message.status !== 'pending' && message.status !== 'streaming');
+    if (originalAppend) {
+      repo.appendMessage = function (message) {
+        const previous = repo.getMessage(message?.messageId);
+        const result = originalAppend.call(this, message);
+        // appendMessage publishes into memory before its best-effort write.
+        if (affectsUsage(message, previous) && repo.getMessage(message.messageId) === message) {
+          service.invalidateUsageGroup(message.groupId);
+        }
+        return result;
+      };
+    }
+    repo.putMessageStrict = async function (message, options) {
+      const previous = repo.getMessage(message?.messageId);
+      const relevant = affectsUsage(message, previous);
+      const result = await originalPutStrict.call(this, message, options);
+      // Include a replacement that raced another queued usage update.
+      if (relevant || result?.usage != null) service.invalidateUsageGroup(message.groupId);
+      return result;
+    };
+    for (const method of ['deleteMessage', 'deleteMessageStrict']) {
+      const original = repo[method];
+      repo[method] = async function (messageId) {
+        const previous = repo.getMessage(messageId);
+        const result = await original.call(this, messageId);
+        if (result && affectsUsage(previous, previous)) service.invalidateUsageGroup(previous.groupId);
+        return result;
+      };
+    }
+    repo.__usageObserved = true;
+    return repo;
+  }
+
+  quotaDayStartMs() {
     const dayStart = new Date(Date.now());
     dayStart.setHours(0, 0, 0, 0);
-    const dayStartMs = dayStart.getTime();
+    return dayStart.getTime();
+  }
+
+  static usageTokenCount(usage) {
+    if (!usage) return 0;
+    return usage.totalTokens ?? ((usage.inputTokens ?? 0) + (usage.outputTokens ?? 0));
+  }
+
+  // One pass over current repository records feeds the admission decision and
+  // the display snapshots. Lightweight HTTP views consume only the snapshots.
+  scanGroupUsage(groupId) {
+    const dayStartMs = this.quotaDayStartMs();
     let tokensToday = 0;
+    const totals = { inputTokens: 0, outputTokens: 0, totalTokens: 0 };
     for (const message of this.repo.messagesOf(groupId)) {
-      if (!message.createdAt) continue;
-      if (message.createdAt >= dayStartMs && message.usage) {
-        tokensToday += (message.usage.totalTokens ?? ((message.usage.inputTokens ?? 0) + (message.usage.outputTokens ?? 0)));
-      }
+      if (!message.usage) continue;
+      const input = message.usage.inputTokens ?? 0;
+      const output = message.usage.outputTokens ?? 0;
+      const total = BotTeamService.usageTokenCount(message.usage);
+      totals.inputTokens += input;
+      totals.outputTokens += output;
+      totals.totalTokens += total;
+      if (message.createdAt && message.createdAt >= dayStartMs) tokensToday += total;
     }
+    this.quotaCache ??= new Map();
+    const previous = this.quotaCache.get(groupId);
+    if (previous?.dayStartMs !== dayStartMs || previous?.tokensToday !== tokensToday) {
+      this.healthCache = null;
+      this.healthCacheAt = 0;
+    }
+    this.quotaCache.set(groupId, { dayStartMs, tokensToday });
+    this.usageCache ??= new Map();
+    this.usageCache.set(groupId, totals);
+    return { tokensToday, totals, dayStartMs };
+  }
+
+  initUsageCachesForNewGroup(groupId) {
+    if (!groupId) return;
+    this.usageCache ??= new Map();
+    this.usageCache.set(groupId, { inputTokens: 0, outputTokens: 0, totalTokens: 0 });
+    this.quotaCache ??= new Map();
+    this.quotaCache.set(groupId, { dayStartMs: this.quotaDayStartMs(), tokensToday: 0 });
+    this.healthCache = null;
+    this.healthCacheAt = 0;
+  }
+
+  invalidateUsageGroup(groupId) {
+    if (!groupId) return;
+    this.quotaCache?.delete(groupId);
+    this.usageCache?.delete(groupId);
+    this.healthCache = null;
+    this.healthCacheAt = 0;
+    this.queueUsageSeed(groupId);
+    this.pumpUsageSeed();
+  }
+
+  // Settling a reply mutates the current in-memory message before persistence.
+  recordSettledUsage(groupId, message, previousUsage) {
+    if (message?.usage != null || previousUsage != null) this.invalidateUsageGroup(groupId);
+  }
+
+  /** Per-group usage guard: daily token budget, reset at local midnight. */
+  checkQuota(groupId, options = {}) {
+    if (options?.invalidate) {
+      this.invalidateUsageGroup(groupId);
+      return;
+    }
+    return this.quotaResult(this.scanGroupUsage(groupId).tokensToday);
+  }
+
+  quotaResult(tokensToday) {
     if (tokensToday >= this.config.dailyTokenBudget) {
       return {
         ok: false,
@@ -2852,7 +3397,30 @@ export class BotTeamService {
     return { ok: true, tokensToday, tokenLimit: this.config.dailyTokenBudget };
   }
 
-  healthPayload() {
+  healthPayload({ allowScan = true } = {}) {
+    const groupIds = [...this.repo.groups.keys()].join('\u0000');
+    const now = Date.now();
+    const dayStartMs = this.quotaDayStartMs();
+    let quotas;
+    if (this.healthCache && this.healthCache.groupIds === groupIds && this.healthCache.dayStartMs === dayStartMs && now - this.healthCacheAt < HEALTH_CACHE_TTL_MS) {
+      quotas = this.healthCache.quotas;
+    } else if (!allowScan) {
+      // HTTP health is a light read: missing or expired summaries are rebuilt
+      // in the background, and never participate in execution admission.
+      quotas = Object.fromEntries([...this.repo.groups.values()].map((group) => {
+        const entry = this.quotaCache?.get(group.groupId);
+        if (entry?.dayStartMs === dayStartMs) return [group.groupId, this.quotaResult(entry.tokensToday)];
+        this.queueUsageSeed(group.groupId);
+        return [group.groupId, { ok: null, tokensToday: null, tokenLimit: this.config.dailyTokenBudget, pending: true }];
+      }));
+      this.pumpUsageSeed();
+    } else {
+      quotas = Object.fromEntries(
+        [...this.repo.groups.values()].map((group) => [group.groupId, this.checkQuota(group.groupId)]),
+      );
+      this.healthCache = { groupIds, dayStartMs, quotas };
+      this.healthCacheAt = now;
+    }
     return {
       ok: true,
       plugin: 'bot-team',
@@ -2867,9 +3435,7 @@ export class BotTeamService {
         enableModelTools: this.config.enableModelTools,
       },
       toolNames: BOT_TEAM_TOOL_NAMES,
-      quotas: Object.fromEntries(
-        [...this.repo.groups.values()].map((group) => [group.groupId, this.checkQuota(group.groupId)]),
-      ),
+      quotas,
       smoke: this.smokeState,
       at: Date.now(),
     };
@@ -3570,6 +4136,17 @@ export class BotTeamService {
     if (this.disposed) return;
     this.disposed = true;
     this.isReady = false;
+    if (this.usageSeedTimer) {
+      clearImmediate(this.usageSeedTimer);
+      this.usageSeedTimer = null;
+    }
+    this.usageSeedQueue = [];
+    this.quotaCache = undefined;
+    this.usageCache?.clear();
+    this.healthCache = null;
+    this.modelCatalogCache = null;
+    this.modelCatalogInflight = null;
+    this.idempotencyLocks?.clear();
     this.updateChecker?.dispose();
     try {
       await this.routeDispose?.();

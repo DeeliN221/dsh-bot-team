@@ -268,6 +268,35 @@ test('daily token budget still stops new replies at the boundary and resets at l
   assert.deepEqual(f.service.checkQuota('group'), { ok: true, tokensToday: 15, tokenLimit: 1000 });
 });
 
+test('quota admission reflects current records after strict write failures and appends', async (t) => {
+  const f = await quotaFixture(t, { dailyTokenBudget: 1000 });
+  const { repo, service, storage } = f;
+  service.instrumentRepository(repo);
+  t.after(() => { if (service.usageSeedTimer) clearImmediate(service.usageSeedTimer); });
+  assert.equal(service.checkQuota('group').tokensToday, 0);
+
+  const reply = f.engine.createMessage({ groupId: 'group', author: { type: 'bot' }, text: 'Existing reply' });
+  await storage.flush();
+  storage.failPut = (table) => table === 'messages';
+  await assert.rejects(repo.putMessageStrict({ ...reply, usage: { totalTokens: 1000 } }), /disk write failed/);
+  assert.equal(repo.getMessage(reply.messageId).usage, null);
+  assert.equal(service.checkQuota('group').tokensToday, 0);
+  assert.equal(service.healthPayload({ allowScan: false }).quotas.group.tokensToday, 0);
+
+  storage.failPut = null;
+  const added = { ...reply, messageId: 'used-budget', seq: repo.allocateSeq('group'), usage: { inputTokens: 600, outputTokens: 400, totalTokens: 1000 } };
+  await repo.appendMessage(added);
+  assert.deepEqual(service.usagePayload().usage.group, { pending: true });
+  assert.throws(() => f.engine.assertQuota('group'), { code: 'quota' });
+  assert.equal(service.healthPayload({ allowScan: false }).quotas.group.tokensToday, 1000);
+  assert.equal(service.usagePayload().usage.group.totalTokens, 1000);
+
+  storage.failPut = (table) => table === 'messages';
+  await assert.rejects(repo.putMessageStrict({ ...added, usage: null }), /disk write failed/);
+  assert.throws(() => f.engine.assertQuota('group'), { code: 'quota' });
+  storage.failPut = null;
+});
+
 test('every reply starts with a fresh reference and records the ensured agent before submission', async (t) => {
   const ready = deferred();
   const f = await fixture(t, { ensure: () => ready.promise });

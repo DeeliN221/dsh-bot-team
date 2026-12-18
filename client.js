@@ -331,6 +331,7 @@ window.__ModuleLoader__.load({
       try {
         response = await fetch(url, options);
       } catch (error) {
+        if (error && error.name === 'AbortError') throw error;
         throw new Error(uiT('无法连接 Host：{error}', { error: String(error && error.message ? error.message : error) }));
       }
       let body = null;
@@ -345,6 +346,9 @@ window.__ModuleLoader__.load({
         error.status = response.status;
         error.details = body?.error?.details || body?.details;
         error.code = body?.error?.code || (response.status === 404 && body === null ? 'route-not-found' : null);
+        // Losing authorization invalidates every cached group snapshot so a
+        // different account never sees the previous one's chats.
+        if (response.status === 401 || response.status === 403) clearSensitiveClientCaches();
         throw error;
       }
       return body;
@@ -354,19 +358,25 @@ window.__ModuleLoader__.load({
       bootstrap: (signal) => request(ROUTES.bootstrap, { method: 'GET', signal }),
       sidebar: (signal) => request(`${ROUTES.bootstrap}?view=sidebar`, { method: 'GET', signal }),
       navigation: (signal) => request(`${ROUTES.bootstrap}?view=navigation`, { method: 'GET', signal }),
+      chat: (groupId, options = {}) =>
+        request(`${ROUTES.bootstrap}?view=chat&groupId=${encodeURIComponent(groupId)}&limit=60`, { method: 'GET', signal: options.signal }),
+      models: (options = {}) => request(`${ROUTES.bootstrap}?view=models`, { method: 'GET', signal: options.signal }),
+      settings: (options = {}) => request(`${ROUTES.bootstrap}?view=settings`, { method: 'GET', signal: options.signal }),
+      usage: (options = {}) => request(`${ROUTES.bootstrap}?view=usage`, { method: 'GET', signal: options.signal }),
       updateInfo: (signal) => request(ROUTES.update, { method: 'GET', signal }),
       checkUpdate: (signal) => request(ROUTES.update, { method: 'POST', signal }),
-      messages: (groupId, beforeSeq) =>
+      messages: (groupId, beforeSeq, options = {}) =>
         request(
           `${ROUTES.messages}?groupId=${encodeURIComponent(groupId)}&limit=120${
             Number.isFinite(beforeSeq) ? `&beforeSeq=${beforeSeq}` : ''
           }`,
-          { method: 'GET' },
+          { method: 'GET', signal: options.signal },
         ),
       conversations: (groupId, options = {}) => {
-        const query = Object.entries({ groupId, limit: 100, ...options }).filter(([, value]) => value !== undefined && value !== null)
+        const { signal, ...queryOptions } = options;
+        const query = Object.entries({ groupId, limit: 100, ...queryOptions }).filter(([, value]) => value !== undefined && value !== null)
           .map(([key, value]) => encodeURIComponent(key) + '=' + encodeURIComponent(value)).join('&');
-        return request(ROUTES.conversations + '?' + query, { method: 'GET' });
+        return request(ROUTES.conversations + '?' + query, { method: 'GET', signal });
       },
       execution: async (groupId, messageId, afterSeq, signal) => {
         try {
@@ -392,11 +402,12 @@ window.__ModuleLoader__.load({
           throw error;
         }
       },
-      action: (action, payload) =>
+      action: (action, payload, options = {}) =>
         request(ROUTES.action, {
           method: 'POST',
           headers: { 'content-type': 'application/json' },
           body: JSON.stringify({ action, payload }),
+          ...(options.signal ? { signal: options.signal } : {}),
         }),
       fileGet: (botId, kind) =>
         request(`${ROUTES.file}?botId=${encodeURIComponent(botId)}&kind=${kind}`, { method: 'GET' }),
@@ -590,6 +601,9 @@ window.__ModuleLoader__.load({
     // Native activity may end without a new bootstrap. Keep its explanation, but
     // let the atomic Host guard re-check it when the user explicitly retries.
     function conversationActivityHint(group) {
+      const blockersStatus = group?.blockersStatus;
+      if (blockersStatus === 'checking' || blockersStatus === 'unknown') return uiT('新建会话时将检查当前工作状态');
+      if (blockersStatus === 'unavailable') return uiT('暂时无法确认后台工作状态');
       if (group?.canStartConversation !== false) return '';
       const blockers = (group.conversationBlockers || []).map(item => typeof item === 'string' ? item : item.message || item.reason || item.kind || item.code).filter(Boolean);
       return (blockers.join(' · ') || uiT('当前工作尚未结束，请停止或等待后重试')) + ' · ' + uiT('点击重试检查当前状态');
@@ -605,6 +619,9 @@ window.__ModuleLoader__.load({
     function mergeConversationState(state, groupId, incoming, authoritative = false) {
       if (!groupId || !incoming) return state;
       if (!currentConversationId(incoming) && !incoming.conversation && !incoming.currentConversation && !incoming.conversationBoundaries && !incoming.conversations) return state;
+      if (incoming.blockersStatus !== undefined) {
+        state = { ...state, groups: state.groups.map(group => group.groupId === groupId ? { ...group, blockersStatus: incoming.blockersStatus } : group) };
+      }
       const current = state.groups.find(group => group.groupId === groupId) || {};
       const records = mergeConversationBoundaries(state.conversationsByGroup?.[groupId], [
         ...(incoming.conversationBoundaries || incoming.conversations || []), incoming.conversation, incoming.currentConversation,
@@ -624,6 +641,7 @@ window.__ModuleLoader__.load({
         currentConversation: conversation || (changed ? null : group.currentConversation),
         ...(changed ? { activeDiscussion: null } : {}),
         ...(incoming.canStartConversation !== undefined ? { canStartConversation: incoming.canStartConversation, conversationBlockers: incoming.conversationBlockers || [] } : {}),
+        ...(incoming.blockersStatus !== undefined ? { blockersStatus: incoming.blockersStatus } : {}),
       });
       next.conversationConflicts = { ...state.conversationConflicts, [groupId]: false };
       return next;
@@ -1418,6 +1436,9 @@ window.__ModuleLoader__.load({
       "保存": "Save",
       "保存设置": "Save settings",
       "保存中…": "Saving…",
+      "创建中…": "Creating…",
+      "添加中…": "Adding…",
+      "发起中…": "Starting…",
       "本群累计 Token": "Group token usage",
       "输入": "Input",
       "输出": "Output",
@@ -2574,6 +2595,47 @@ window.__ModuleLoader__.load({
     //     to select the page's own main panel.
     // Nothing here writes Host state, and the sidebar never reads page state.
     const TEAM_INDEX_REFRESH_MS = 30000;
+    // One counter shared by every way of selecting/creating a direct chat.
+    // A slower Host answer for an older click must never clear, or navigate
+    // away from, the bot the user picked most recently.
+    let directIntentSeq = 0;
+    const GROUP_SNAPSHOT_LIMIT = 4;
+    const groupSnapshotCache = new Map();
+    let clearTeamIndexCache = null;
+    function rememberGroupSnapshot(groupId, snapshot) {
+      if (!groupId || !snapshot) return;
+      groupSnapshotCache.delete(groupId);
+      const confirmed = (snapshot.messages || []).filter(message => !message.clientPending);
+      const retained = confirmed.slice(-120);
+      groupSnapshotCache.set(groupId, { ...snapshot, messages: retained, hasMore: snapshot.hasMore || confirmed.length > retained.length, savedAt: Date.now() });
+      while (groupSnapshotCache.size > GROUP_SNAPSHOT_LIMIT) {
+        const oldest = groupSnapshotCache.keys().next().value;
+        if (oldest === undefined) break;
+        groupSnapshotCache.delete(oldest);
+      }
+    }
+    function readGroupSnapshot(groupId) {
+      return groupId ? groupSnapshotCache.get(groupId) || null : null;
+    }
+    function clearSensitiveClientCaches() {
+      groupSnapshotCache.clear();
+      if (typeof clearTeamIndexCache === 'function') clearTeamIndexCache();
+    }
+    // Actions answer `{ok, result}`; the legacy Host returns the group itself
+    // for group.create/update and `{groupId, group}` for direct.open.
+    function actionEntity(body, key) {
+      const payload = body && body.result !== undefined ? body.result : body;
+      if (!payload || typeof payload !== 'object') return null;
+      if (key && payload[key] && typeof payload[key] === 'object') return payload[key];
+      return payload;
+    }
+    function directOpenResult(body) {
+      const payload = body && body.result !== undefined ? body.result : body;
+      if (!payload || typeof payload !== 'object') return { groupId: null, group: null };
+      const group = payload.group && typeof payload.group === 'object' ? payload.group : (payload.groupId ? payload : null);
+      const groupId = typeof payload.groupId === 'string' ? payload.groupId : group && group.groupId || null;
+      return { groupId, group };
+    }
 
     function createTeamLink() {
       let index = null;
@@ -2590,8 +2652,9 @@ window.__ModuleLoader__.load({
       const indexListeners = new Set();
       const chromeListeners = new Set();
       // A click may arrive while the page is not mounted (the tab is open, no
-      // chat has been opened yet). The newest intent waits for the mount.
-      const queue = [];
+      // chat has been opened yet). Only the newest intent waits for the mount;
+      // replaying older clicks would reopen groups the user already left.
+      let pendingIntent = null;
 
       const emit = (listeners) => {
         for (const listener of [...listeners]) {
@@ -2601,6 +2664,16 @@ window.__ModuleLoader__.load({
             /* one broken reader must not stop the others */
           }
         }
+      };
+
+      const upsertIndexGroup = (group, options = {}) => {
+        if (!group || !group.groupId || !index || !Array.isArray(index.groups)) return;
+        const exists = index.groups.some((item) => item.groupId === group.groupId);
+        const groups = exists
+          ? index.groups.map((item) => (item.groupId === group.groupId ? { ...item, ...group } : item))
+          : index.groups.concat([group]);
+        index = { ...index, groups, activeGroupId: options.select ? group.groupId : index.activeGroupId };
+        emit(indexListeners);
       };
 
       /** Apply one sidebar intent to the page's own reducer. */
@@ -2614,11 +2687,28 @@ window.__ModuleLoader__.load({
           if (!intent.botId) return;
           // First visit to a bot that has no single chat yet: the Host creates
           // it (same action the in-page list uses), then the refresh lands on it.
+          const token = ++directIntentSeq;
           dispatch({ type: 'pendingDirect', botId: intent.botId });
           Promise.resolve()
             .then(() => api.action('direct.open', { botId: intent.botId }))
-            .then(() => dispatch({ type: 'refreshTick' }))
+            .then((body) => {
+              const { groupId, group } = directOpenResult(body);
+              const current = token === directIntentSeq;
+              // A late answer for an earlier bot still merges its group, but
+              // never steals focus from the chat the user opened afterwards.
+              if (group) {
+                upsertIndexGroup(group, { select: current });
+                dispatch({ type: 'upsertGroup', group, select: current && !!groupId });
+              }
+              if (!current) return;
+              if (groupId) {
+                dispatch({ type: 'selectGroup', groupId });
+              } else {
+                dispatch({ type: 'refreshTick' });
+              }
+            })
             .catch((error) => {
+              if (token !== directIntentSeq) return;
               dispatch({ type: 'pendingDirect', botId: null });
               dispatch({ type: 'error', message: String((error && error.message) || error) });
             });
@@ -2653,8 +2743,9 @@ window.__ModuleLoader__.load({
         attachPage(dispatch) {
           if (typeof dispatch !== 'function') return () => {};
           pageSinks.add(dispatch);
-          const pending = queue.splice(0);
-          for (const intent of pending) applyIntent(dispatch, intent);
+          const pending = pendingIntent;
+          pendingIntent = null;
+          if (pending) applyIntent(dispatch, pending);
           return () => {
             pageSinks.delete(dispatch);
           };
@@ -2733,17 +2824,51 @@ window.__ModuleLoader__.load({
             advisorWorkspacePath = path.length > 0 ? path : null;
           }
           publishedAt = Date.now();
-          index = {
+          const previous = index;
+          const has = (key) => source != null && Object.prototype.hasOwnProperty.call(source, key);
+          const next = {
             bots: Array.isArray(source && source.bots) ? source.bots : [],
             groups: Array.isArray(source && source.groups) ? source.groups : [],
             folders: Array.isArray(source && source.folders) ? source.folders : [],
-            activeGroupId: source && typeof source.activeGroupId === 'string' ? source.activeGroupId : null,
+            activeGroupId: has('activeGroupId') && typeof source.activeGroupId === 'string'
+              ? source.activeGroupId
+              : (previous && typeof previous.activeGroupId === 'string' ? previous.activeGroupId : null),
           };
-          if (advisorWorkspacePath) index.advisorWorkspacePath = advisorWorkspacePath;
+          if (Array.isArray(source && source.members)) next.members = source.members;
+          else if (previous && Array.isArray(previous.members)) next.members = previous.members;
+          if (source && source.config && typeof source.config === 'object') {
+            next.config = { ...(previous && previous.config ? previous.config : {}), ...source.config };
+          } else if (previous && previous.config) next.config = previous.config;
+          if (source && source.capabilities && typeof source.capabilities === 'object') {
+            next.capabilities = { ...(previous && previous.capabilities ? previous.capabilities : {}), ...source.capabilities };
+          } else if (previous && previous.capabilities) next.capabilities = previous.capabilities;
+          if (advisorWorkspacePath) next.advisorWorkspacePath = advisorWorkspacePath;
+          index = next;
+          emit(indexListeners);
+        },
+        clearIndex() {
+          index = null;
+          advisorWorkspacePath = null;
+          publishedAt = 0;
+          pendingIntent = null;
+          pendingSidebar?.stop();
+          pendingSidebar = null;
           emit(indexListeners);
         },
         getIndex() {
           return index;
+        },
+        getPendingIntent() {
+          return pendingIntent;
+        },
+        upsertGroup(group, options) {
+          if (group && group.groupId) upsertIndexGroup(group, options);
+        },
+        /** Group a not-yet-mounted page should open from the last click. */
+        peekPendingGroupId() {
+          return pendingIntent && pendingIntent.kind === 'open' && pendingIntent.groupId
+            ? pendingIntent.groupId
+            : null;
         },
         getAdvisorWorkspacePath() {
           return advisorWorkspacePath || null;
@@ -2767,17 +2892,23 @@ window.__ModuleLoader__.load({
             chromeOverride = null;
             emit(chromeListeners);
           }
-          if (pageSinks.size === 0) {
-            queue.push(intent);
-            while (queue.length > 8) queue.shift();
+          if (intent.kind === 'open' && intent.groupId && index && Array.isArray(index.groups)) {
+            index = { ...index, activeGroupId: intent.groupId };
+            emit(indexListeners);
           }
-          send(pageSinks, intent);
+          if (pageSinks.size === 0) {
+            pendingIntent = intent;
+          } else {
+            pendingIntent = null;
+            send(pageSinks, intent);
+          }
           selectPage();
         },
       };
     }
 
     const teamLink = createTeamLink();
+    clearTeamIndexCache = () => teamLink.clearIndex();
 
     // ── state ─────────────────────────────────────────────────────────────
     const initialState = {
@@ -2818,11 +2949,37 @@ window.__ModuleLoader__.load({
     };
 
     function upsertMessage(list, message) {
-      const index = list.findIndex((candidate) => candidate.messageId === message.messageId);
-      const next = index >= 0 ? list.slice() : list.concat([message]);
-      if (index >= 0) next[index] = message;
-      next.sort((a, b) => a.seq - b.seq);
+      // A server-confirmed message supersedes the client-only optimistic copy
+      // that carries the same requestId. Never match optimistic rows by text.
+      let next = list;
+      if (message && message.requestId) {
+        next = list.filter(candidate =>
+          candidate.messageId === message.messageId ||
+          !(candidate.clientPending && candidate.requestId === message.requestId));
+      }
+      const index = next.findIndex((candidate) => candidate.messageId === message.messageId);
+      if (index >= 0) {
+        next = next.slice();
+        next[index] = preferNewerMessage(message, next[index]);
+      } else {
+        next = next.concat([message]);
+      }
+      next.sort((a, b) => (a.clientPending ? 1 : 0) - (b.clientPending ? 1 : 0) || Number(a.seq) - Number(b.seq));
       return next;
+    }
+
+    // GET responses and SSE frames can arrive out of order. When the Host
+    // stamps `updatedAt`, never let an older copy win over a newer local one;
+    // when neither carries a timestamp, the incoming copy is the best we have.
+    function preferNewerMessage(incoming, existing) {
+      if (!existing) return incoming;
+      // The repository can still contain the initial placeholder while SSE is
+      // rendering deltas. Only a settled server record may replace that preview.
+      if (existing.clientStream && !incoming?.clientStream && ['pending', 'streaming'].includes(incoming?.status)) return existing;
+      const incomingAt = Number(incoming?.updatedAt);
+      const existingAt = Number(existing?.updatedAt);
+      if (Number.isFinite(incomingAt) && Number.isFinite(existingAt) && existingAt > incomingAt) return existing;
+      return incoming;
     }
 
     function patchMessage(list, messageId, patch) {
@@ -2844,14 +3001,28 @@ window.__ModuleLoader__.load({
     function reducer(state, action) {
       if (action.type === 'bootstrap') {
         const previousGroups = state.groups;
+        const lightweightBootstrap = typeof action.data.view === 'string' || action.data.modelCatalog === undefined;
         state = { ...state, groups: (action.data.groups || []).map(group => {
           const previous = previousGroups.find(item => item.groupId === group.groupId);
-          if (!previous?.conversationVersion) return group;
-          return { ...group, activeConversationId: previous.activeConversationId, currentConversationId: currentConversationId(previous), conversationVersion: previous.conversationVersion,
-            currentConversation: previous.currentConversation, canStartConversation: previous.canStartConversation, conversationBlockers: previous.conversationBlockers, conversationStateConflict: previous.conversationStateConflict };
+          const defined = Object.fromEntries(Object.entries(group).filter(([, value]) => value !== undefined));
+          // The sidebar index carries fewer fields than a chat workspace. A
+          // background refresh must never erase metadata already fetched.
+          const base = lightweightBootstrap && previous ? { ...previous, ...defined } : group;
+          if (!previous?.conversationVersion) return base;
+          return { ...base, activeConversationId: previous.activeConversationId, currentConversationId: currentConversationId(previous), conversationVersion: previous.conversationVersion,
+            currentConversation: previous.currentConversation, canStartConversation: previous.canStartConversation, conversationBlockers: previous.conversationBlockers, conversationStateConflict: previous.conversationStateConflict, blockersStatus: base.blockersStatus ?? previous.blockersStatus };
         }) };
         for (const group of action.data.groups || []) state = mergeConversationState(state, group.groupId, group, true);
         action = { ...action, data: { ...action.data, groups: state.groups } };
+      } else if (action.type === 'chatView') {
+        const viewData = action.data || {};
+        const incoming = {
+          ...(viewData.group || {}),
+          ...(viewData.conversation || {}),
+          conversationBoundaries: viewData.messagesPage?.conversationBoundaries,
+          blockersStatus: viewData.group?.blockersStatus ?? viewData.blockersStatus ?? viewData.conversation?.blockersStatus,
+        };
+        state = mergeConversationState(state, action.groupId || viewData.groupId, incoming);
       } else if (action.type === 'messages' || action.type === 'prependMessages' || action.type === 'conversations') {
         state = mergeConversationState(state, action.groupId, action.data || action);
       } else if (action.type === 'sse') {
@@ -2867,12 +3038,35 @@ window.__ModuleLoader__.load({
           return { ...state, conversationHasMoreByGroup: { ...state.conversationHasMoreByGroup, [action.groupId]: action.hasMore === true } };
         case 'bootstrap': {
           const data = action.data;
+          const lightweight = typeof data.view === 'string' || data.modelCatalog === undefined;
           const groups = (data.groups || []).map(group => {
-            const previous = state.discussions?.[group.groupId];
-            const record = newerDiscussion(discussionIsCurrent(previous, group) ? previous : null, group.activeDiscussion || group.latestDiscussion);
-            return record ? { ...group, latestDiscussion: record, activeDiscussion: discussionIsCurrent(record, group) && isActiveDiscussion(record) ? record : null } : group;
+            const current = state.groups.find(item => item.groupId === group.groupId);
+            const defined = Object.fromEntries(Object.entries(group).filter(([, value]) => value !== undefined));
+            const base = lightweight && current ? { ...current, ...defined } : group;
+            const previous = state.discussions?.[base.groupId];
+            const record = newerDiscussion(discussionIsCurrent(previous, base) ? previous : null, base.activeDiscussion || base.latestDiscussion);
+            return record ? { ...base, latestDiscussion: record, activeDiscussion: discussionIsCurrent(record, base) && isActiveDiscussion(record) ? record : null } : base;
           });
           const bots = data.bots || [];
+          let folders = data.folders === undefined && lightweight ? state.folders : data.folders || [];
+          if (lightweight && data.folders !== undefined && Array.isArray(folders) && state.folders.length > 0) {
+            let changed = false;
+            const merged = folders.map(folder => {
+              const previous = state.folders.find(item => item.folderId === folder.folderId);
+              if (!previous) return folder;
+              const missing = Object.keys(previous).some(key => previous[key] !== undefined && (folder[key] === undefined || !(key in folder)));
+              const defined = Object.fromEntries(Object.entries(folder).filter(([, value]) => value !== undefined));
+              if (!missing && Object.keys(folder).length !== Object.keys(defined).length) {
+                changed = true;
+                return defined;
+              }
+              if (!missing) return folder;
+              changed = true;
+              return { ...previous, ...defined };
+            });
+            if (changed) folders = merged;
+          }
+          const incomingMembers = Array.isArray(data.members) ? data.members : lightweight ? state.members : [];
           // Creating a bot should land directly in its single chat. The request
           // is kept in state until the refreshed bootstrap contains the direct
           // group (network ordering is not guaranteed).
@@ -2891,22 +3085,22 @@ window.__ModuleLoader__.load({
             error: '',
             bots,
             groups,
-            folders: data.folders || [],
-            members: data.members || [],
-            modelCatalog: data.modelCatalog || { groups: [], default: null },
-            pluginInfo: data.plugin || null,
+            folders,
+            members: incomingMembers,
+            modelCatalog: data.modelCatalog ? data.modelCatalog : lightweight ? state.modelCatalog : { groups: [], default: null },
+            pluginInfo: data.plugin !== undefined ? data.plugin : lightweight ? state.pluginInfo : null,
             updateInfo: newerUpdateInfo(state.updateInfo, data.updateInfo),
-            config: data.config || {},
-            capabilities: data.capabilities || {},
-            chatDisplaySettings: normalizeChatDisplaySettings(data.chatDisplaySettings),
-            smoke: data.smoke || null,
+            config: lightweight ? { ...state.config, ...(data.config || {}) } : data.config || {},
+            capabilities: lightweight ? { ...state.capabilities, ...(data.capabilities || {}) } : data.capabilities || {},
+            chatDisplaySettings: data.chatDisplaySettings ? normalizeChatDisplaySettings(data.chatDisplaySettings) : lightweight ? state.chatDisplaySettings : normalizeChatDisplaySettings(undefined),
+            smoke: data.smoke !== undefined ? data.smoke : lightweight ? state.smoke : null,
             activeGroupId,
             pendingDirectBotId:
               pendingBotId && !pendingGroup && !bots.some((bot) => bot.botId === pendingBotId)
                 ? pendingBotId
                 : null,
             statusByMember: Object.fromEntries(
-              (data.members || [])
+              (incomingMembers || [])
                 .filter((member) => member.running)
                 .map((member) => [member.membershipId, 'running']),
             ),
@@ -2921,12 +3115,110 @@ window.__ModuleLoader__.load({
             ),
           };
         }
+        case 'chatView': {
+          const data = action.data || {};
+          const groupId = action.groupId || data.groupId;
+          if (!groupId) return state;
+          const incoming = data.group || {};
+          const conversationKeys = new Set(['activeConversationId', 'currentConversationId', 'conversationVersion', 'currentConversation', 'canStartConversation', 'conversationBlockers', 'conversationStateConflict']);
+          const groups = state.groups.map((group) => {
+            if (group.groupId !== groupId) return group;
+            const patch = Object.fromEntries(Object.entries(incoming).filter(([key]) => !conversationKeys.has(key)));
+            const blockersStatus = incoming.blockersStatus ?? data.blockersStatus ?? data.conversation?.blockersStatus;
+            if (blockersStatus !== undefined) patch.blockersStatus = blockersStatus;
+            if (data.messagesPage && data.messagesPage.running !== undefined) patch.running = data.messagesPage.running;
+            return { ...group, ...patch };
+          });
+          const members = Array.isArray(data.members)
+            ? [...state.members.filter((member) => member.groupId !== groupId), ...data.members]
+            : state.members;
+          return {
+            ...state,
+            groups,
+            members,
+            capabilities: data.capabilities ? { ...state.capabilities, ...data.capabilities } : state.capabilities,
+            config: data.config ? { ...state.config, ...data.config } : state.config,
+            chatDisplaySettings: data.chatDisplaySettings ? normalizeChatDisplaySettings(data.chatDisplaySettings) : state.chatDisplaySettings,
+          };
+        }
+        case 'settingsView': {
+          const data = action.data || {};
+          return {
+            ...state,
+            config: data.config ? { ...state.config, ...data.config } : state.config,
+            pluginInfo: data.plugin !== undefined ? data.plugin : state.pluginInfo,
+            chatDisplaySettings: data.chatDisplaySettings ? normalizeChatDisplaySettings(data.chatDisplaySettings) : state.chatDisplaySettings,
+            updateInfo: newerUpdateInfo(state.updateInfo, data.updateInfo),
+            smoke: data.smoke !== undefined ? data.smoke : state.smoke,
+          };
+        }
+        case 'models':
+          return action.modelCatalog ? { ...state, modelCatalog: action.modelCatalog } : state;
+        case 'usage': {
+          const data = action.data || {};
+          if (data.pending) return state;
+          const map = data.usage || data.usageByGroup || data;
+          const groups = state.groups.map((group) => {
+            const usage = map && typeof map === 'object' ? map[group.groupId] : undefined;
+            return usage !== undefined ? { ...group, usage } : group;
+          });
+          return { ...state, groups };
+        }
         case 'showWelcome':
           if (!shouldShowWelcome(state)) return state;
           return { ...state, activeGroupId: null, dialog: null, pendingDirectBotId: null };
         case 'selectGroup':
           // A manual choice wins over a pending "open the new bot's DM" request.
           return { ...state, activeGroupId: action.groupId, dialog: null, pendingDirectBotId: null };
+        case 'upsertGroup': {
+          const incoming = action.group;
+          if (!incoming || !incoming.groupId) return state;
+          const defined = Object.fromEntries(Object.entries(incoming).filter(([, value]) => value !== undefined));
+          const exists = state.groups.some((group) => group.groupId === incoming.groupId);
+          const groups = exists
+            ? state.groups.map((group) => (group.groupId === incoming.groupId ? { ...group, ...defined } : group))
+            : state.groups.concat([defined]);
+          return {
+            ...state,
+            groups,
+            activeGroupId: action.select ? incoming.groupId : state.activeGroupId,
+            dialog: action.select ? null : state.dialog,
+            pendingDirectBotId: action.select ? null : state.pendingDirectBotId,
+          };
+        }
+        case 'upsertFolder': {
+          const incoming = action.folder;
+          if (!incoming || !incoming.folderId) return state;
+          const defined = Object.fromEntries(Object.entries(incoming).filter(([, value]) => value !== undefined));
+          const exists = state.folders.some((folder) => folder.folderId === incoming.folderId);
+          const folders = exists
+            ? state.folders.map((folder) => (folder.folderId === incoming.folderId ? { ...folder, ...defined } : folder))
+            : state.folders.concat([defined]);
+          return { ...state, folders };
+        }
+        case 'removeGroup': {
+          const removed = state.groups.find((group) => group.groupId === action.groupId);
+          if (!removed) return state;
+          const groups = state.groups.filter((group) => group.groupId !== action.groupId);
+          const messagesByGroup = { ...state.messagesByGroup };
+          delete messagesByGroup[action.groupId];
+          return {
+            ...state,
+            groups,
+            messagesByGroup,
+            members: state.members.filter((member) => member.groupId !== action.groupId),
+            activeGroupId: state.activeGroupId === action.groupId ? groups[0]?.groupId ?? null : state.activeGroupId,
+            dialog: state.dialog && state.dialog.group && state.dialog.group.groupId === action.groupId ? null : state.dialog,
+          };
+        }
+        case 'removeFolder': {
+          if (!state.folders.some((folder) => folder.folderId === action.folderId)) return state;
+          return {
+            ...state,
+            folders: state.folders.filter((folder) => folder.folderId !== action.folderId),
+            groups: state.groups.map((group) => (group.folderId === action.folderId ? { ...group, folderId: null } : group)),
+          };
+        }
         case 'pendingDirect':
           return { ...state, pendingDirectBotId: action.botId || null };
         case 'sectionCollapsed': {
@@ -2960,7 +3252,31 @@ window.__ModuleLoader__.load({
             ),
           };
         }
-        case 'messageDeleted': {
+        case 'messagePosted': {
+        const groupId = action.groupId;
+        if (!groupId || !action.message || !action.message.messageId) return state;
+        const deleted = state.deletedMessageIdsByGroup[groupId];
+        if (deleted && (deleted[action.message.messageId] || (Array.isArray(deleted) ? deleted.includes(action.message.messageId) : false))) return state;
+        let existing = state.messagesByGroup[groupId] || [];
+        if (action.replaceMessageId) existing = existing.filter(message => message.messageId !== action.replaceMessageId);
+        const messages = upsertMessage(existing, action.message);
+        return {
+          ...state,
+          messagesByGroup: { ...state.messagesByGroup, [groupId]: messages },
+        };
+      }
+      case 'pendingMessageRemoved': {
+        const groupId = action.groupId;
+        if (!groupId || !action.messageId) return state;
+        const existing = state.messagesByGroup[groupId] || [];
+        const messages = existing.filter(message => message.messageId !== action.messageId);
+        if (messages.length === existing.length) return state;
+        return {
+          ...state,
+          messagesByGroup: { ...state.messagesByGroup, [groupId]: messages },
+        };
+      }
+      case 'messageDeleted': {
           const { groupId, messageId } = action;
           if (!groupId || !messageId || isDeletedMessage(state, groupId, messageId)) return state;
           const remaining = (state.messagesByGroup[groupId] || []).filter(message => message.messageId !== messageId);
@@ -2985,26 +3301,45 @@ window.__ModuleLoader__.load({
         }
         case 'messages': {
           const groupId = action.groupId;
-          const fetched = action.messages || [];
+          const fetched = (action.messages || []).slice().sort((a, b) => Number(a.seq) - Number(b.seq));
           const fetchedIds = new Set(fetched.map(message => message.messageId));
           const firstSeq = fetched[0]?.seq ?? Infinity;
           // A reconnect can miss deletion events. Only infer removals for records
           // observed before this GET and inside its returned history window.
           const missing = (action.knownMessages || []).filter(message =>
-            !fetchedIds.has(message.messageId) && !isDeletedMessage(state, groupId, message.messageId) &&
+            !message.clientPending && !fetchedIds.has(message.messageId) && !isDeletedMessage(state, groupId, message.messageId) &&
             (action.hasMore !== true || message.seq >= firstSeq));
           const deleted = { ...state.deletedMessageIdsByGroup?.[groupId] };
           for (const message of missing) deleted[message.messageId] = true;
-          let messages = fetched.filter(message => !deleted[message.messageId]);
+          const localMessages = state.messagesByGroup[groupId] || [];
+          const localById = new Map(localMessages.map(message => [message.messageId, message]));
+          const confirmedRequestIds = new Set(fetched.map(message => message.requestId).filter(Boolean));
+          const messagesById = new Map(fetched.filter(message => !deleted[message.messageId])
+            .map(message => [message.messageId, preferNewerMessage(message, localById.get(message.messageId))]));
+          const keepLocal = (message) => {
+            if (fetchedIds.has(message.messageId) || deleted[message.messageId]) return;
+            messagesById.set(message.messageId, message);
+          };
           if (action.knownMessages) {
             const knownIds = new Set(action.knownMessages.map(message => message.messageId));
-            // Keep messages that arrived via SSE after the GET began.
-            for (const message of state.messagesByGroup[groupId] || []) {
-              if (!knownIds.has(message.messageId) && !fetchedIds.has(message.messageId) && !deleted[message.messageId]) {
-                messages = upsertMessage(messages, message);
-              }
+            for (const message of localMessages) {
+              if (message.clientPending) continue;
+              // Keep persistent messages that arrived via SSE or an earlier page load after this GET began.
+              if (!knownIds.has(message.messageId) && !fetchedIds.has(message.messageId) && !deleted[message.messageId]) keepLocal(message);
+              // Reloading the latest page must not discard older pages the user already loaded.
+              else if (action.hasMore === true && !fetchedIds.has(message.messageId) && !deleted[message.messageId] && Number(message.seq) < Number(firstSeq)) keepLocal(message);
             }
           }
+          // A GET can race with a send whose response has not arrived yet.
+          // Keep client-only optimistic rows until their ACK or failure arrives,
+          // dropping only rows the server already confirmed by requestId.
+          for (const message of localMessages) {
+            if (!message.clientPending || fetchedIds.has(message.messageId)) continue;
+            if (message.requestId && confirmedRequestIds.has(message.requestId)) continue;
+            if (deleted[message.messageId]) continue;
+            keepLocal(message);
+          }
+          const messages = [...messagesById.values()].sort((a, b) => (a.clientPending ? 1 : 0) - (b.clientPending ? 1 : 0) || Number(a.seq) - Number(b.seq));
           return {
             ...state,
             messagesByGroup: { ...state.messagesByGroup, [groupId]: messages },
@@ -3016,12 +3351,21 @@ window.__ModuleLoader__.load({
         }
         case 'prependMessages': {
           const current = state.messagesByGroup[action.groupId] || [];
-          const seen = new Set(current.map((message) => message.messageId));
-          const merged = [...(action.messages || []).filter((message) => !seen.has(message.messageId) && !isDeletedMessage(state, action.groupId, message.messageId)), ...current].sort((a, b) => a.seq - b.seq);
+          const mergedById = new Map();
+          for (const message of current) {
+            if (!isDeletedMessage(state, action.groupId, message.messageId)) mergedById.set(message.messageId, message);
+          }
+          for (const message of action.messages || []) {
+            if (isDeletedMessage(state, action.groupId, message.messageId)) continue;
+            const existing = mergedById.get(message.messageId);
+            mergedById.set(message.messageId, existing ? preferNewerMessage(message, existing) : message);
+          }
+          const merged = [...mergedById.values()].sort((a, b) => (a.clientPending ? 1 : 0) - (b.clientPending ? 1 : 0) || Number(a.seq) - Number(b.seq));
+          const hasMore = action.hasMore === undefined ? state.hasMoreByGroup[action.groupId] : action.hasMore === true;
           return {
             ...state,
             messagesByGroup: { ...state.messagesByGroup, [action.groupId]: merged },
-            hasMoreByGroup: { ...state.hasMoreByGroup, [action.groupId]: action.hasMore === true },
+            hasMoreByGroup: { ...state.hasMoreByGroup, [action.groupId]: hasMore },
           };
         }
         case 'discussion': {
@@ -3099,7 +3443,8 @@ window.__ModuleLoader__.load({
             if (!active) return state;
             const list = state.messagesByGroup[active] || [];
             const target = list.find((message) => message.messageId === frame.messageId);
-            if (!target) return state;
+            if (!target || ['done', 'error', 'stopped'].includes(target.status)) return state;
+            if (frame.conversationId && target.conversationId && frame.conversationId !== target.conversationId) return state;
             const text = frame.type === 'message.delta' ? `${target.text || ''}${frame.chunk || ''}` : frame.text || '';
             return {
               ...state,
@@ -3107,6 +3452,7 @@ window.__ModuleLoader__.load({
                 ...state.messagesByGroup,
                 [active]: patchMessage(list, frame.messageId, {
                   text,
+                  clientStream: true,
                   status: target.status === 'pending' ? 'streaming' : target.status,
                 }),
               },
@@ -3163,7 +3509,18 @@ window.__ModuleLoader__.load({
           return state;
         }
         case 'error':
-          return { ...state, error: action.message };
+          // A failed load must not leave the page stuck on a loading skeleton;
+          // the error banner and the retry button take over from here.
+          return { ...state, error: action.message, loading: false };
+        case 'clearSensitive':
+          return {
+            ...initialState,
+            loading: false,
+            sidebarCollapsed: state.sidebarCollapsed,
+            sidebarShowDirect: state.sidebarShowDirect,
+            rightPanelCollapsed: state.rightPanelCollapsed,
+            sectionsCollapsed: state.sectionsCollapsed,
+          };
         case 'flash':
           return { ...state, flash: action.message };
         case 'dialog':
@@ -5920,21 +6277,44 @@ button.bt-discussion-tip:hover .bt-discussion-tip-text { color: var(--bt-text-2)
       let disposed = false;
       let revision = 0;
       let timer = null;
+      let retryTimer = null;
+      let retries = 0;
       let inFlight = null;
+      const retryDelays = [500, 1500, 3000];
+      const retriable = (error) => error && (error.status === 503 || error.code === 'not-ready');
       const schedule = () => {
         if (disposed || inFlight || timer !== null) return;
         // Coalesce parallel bot completions and reconnect invalidations.
         timer = setTimeout(() => { timer = null; void run(); }, 100);
       };
       const run = async () => {
+        if (retryTimer !== null) {
+          clearTimeout(retryTimer);
+          retryTimer = null;
+        }
         const requestedRevision = revision;
         const request = new AbortController();
         inFlight = request;
         try {
           const data = await load(request.signal);
-          if (!disposed && requestedRevision === revision) onData(data);
+          if (!disposed && requestedRevision === revision) {
+            retries = 0;
+            onData(data);
+          }
         } catch (error) {
-          if (!disposed && requestedRevision === revision) onError(error);
+          if (!disposed && requestedRevision === revision) {
+            onError(error);
+            // The first screen may hit a Host that is still warming up. Retry
+            // a few times in the background; the local view and its notice
+            // stay visible meanwhile.
+            if (retriable(error) && retries < retryDelays.length) {
+              const delay = retryDelays[retries++];
+              retryTimer = setTimeout(() => {
+                retryTimer = null;
+                if (!disposed) void run();
+              }, delay);
+            }
+          }
         } finally {
           inFlight = null;
           // A completion during the GET invalidates its snapshot. Only the next
@@ -5957,18 +6337,46 @@ button.bt-discussion-tip:hover .bt-discussion-tip-text { color: var(--bt-text-2)
           disposed = true;
           if (timer !== null) clearTimeout(timer);
           timer = null;
+          if (retryTimer !== null) clearTimeout(retryTimer);
+          retryTimer = null;
           inFlight?.abort();
         },
       };
     }
 
+    let chatViewUnsupported = false;
+    let settingsViewUnsupported = false;
+    let modelsViewUnsupported = false;
+    let usageViewUnsupported = false;
+    function isLegacyFullPayload(data) {
+      return !!data && typeof data === 'object' && typeof data.view !== 'string'
+        && Array.isArray(data.bots) && Array.isArray(data.groups) && data.modelCatalog !== undefined;
+    }
+    async function loadFastBootstrap(signal) {
+      try {
+        const data = await api.sidebar(signal);
+        return data;
+      } catch (error) {
+        if (error && error.name === 'AbortError') throw error;
+        if (error && (error.status === 404 || error.code === 'route-not-found')) {
+          return api.bootstrap(signal);
+        }
+        throw error;
+      }
+    }
+    // An older Host answers unknown ?view= with the legacy full bootstrap
+    // payload. Detect that once and stop asking for dedicated views.
     function useBootstrap(dispatch) {
       const controller = React.useRef(null);
       const refresh = React.useCallback(() => controller.current?.refresh(), []);
       React.useEffect(() => {
         const current = createBootstrapController({
+          load: loadFastBootstrap,
           onData: data => dispatch({ type: 'bootstrap', data }),
-          onError: error => dispatch({ type: 'error', message: String(error && error.message ? error.message : error) }),
+          onError: error => {
+            if (error && (error.status === 401 || error.status === 403)) dispatch({ type: 'clearSensitive' });
+            dispatch({ type: 'error', message: String(error && error.message ? error.message : error) });
+          },
         });
         controller.current = current;
         current.refresh(true);
@@ -6085,21 +6493,46 @@ button.bt-discussion-tip:hover .bt-discussion-tip-text { color: var(--bt-text-2)
       React.useEffect(() => {
         if (!groupId) return undefined;
         let closed = false;
-        const source = new EventSource(`${ROUTES.events}?groupId=${encodeURIComponent(groupId)}`);
-        const handler = (type) => (event) => {
-          if (closed) return;
+        let source;
+        let reconnect;
+        let retryDelay = 500;
+        let cursor = '';
+        let eventEpoch = '';
+        let lastEventSeq = -1;
+        let synced = false;
+        const refresh = () => {
+          dispatch({ type: 'messagesTick' });
+          dispatch({ type: 'refreshTick' });
+        };
+        const handler = (type, owner) => (event) => {
+          if (closed || source !== owner) return;
           try {
             const frame = { groupId, ...JSON.parse(event.data), type };
+            if (frame.groupId !== groupId) return;
+            if (typeof frame.cursor === 'string' && Number.isSafeInteger(frame.eventSeq)) {
+              const epoch = frame.cursor.slice(0, frame.cursor.lastIndexOf(':'));
+              if (epoch === eventEpoch && frame.eventSeq <= lastEventSeq) return;
+              if (eventEpoch && epoch !== eventEpoch && type !== 'resync' && type !== 'hello') refresh();
+              eventEpoch = epoch;
+              lastEventSeq = frame.eventSeq;
+              cursor = frame.cursor;
+            }
+            if (type === 'resync') {
+              refresh();
+              synced = true;
+            }
             if (type === 'hello') {
               uiReport({ kind: 'sse-hello', groupId, seq: frame.seq, running: frame.running });
-              // Resync after a reconnect: SSE only guarantees frames after connect.
-              dispatch({ type: 'messagesTick' });
-              dispatch({ type: 'refreshTick' });
+              // First subscription covers the gap before the stream opened. An
+              // old Host without a cursor also needs a snapshot on reconnect.
+              if (!synced || !frame.cursor) refresh();
+              synced = true;
+              retryDelay = 500;
+              dispatch({ type: 'taskConnection', groupId, offline: false });
             }
-            if ((type === 'hello' || type === 'execution.updated') && executionListener.current) {
-              executionListener.current({ ...frame, groupId });
+            if ((type === 'hello' || type === 'resync' || type === 'execution.updated') && executionListener.current) {
+              executionListener.current({ ...frame, groupId, ...(type === 'resync' ? { type: 'hello' } : {}) });
             }
-            if (type === 'hello') dispatch({ type: 'taskConnection', groupId, offline: false });
             dispatch({ type: 'sse', frame });
           } catch {
             /* ignore malformed frames */
@@ -6107,6 +6540,7 @@ button.bt-discussion-tip:hover .bt-discussion-tip-text { color: var(--bt-text-2)
         };
         const types = [
           'hello',
+          'resync',
           'message.added',
           'message.updated',
           'message.deleted',
@@ -6124,20 +6558,37 @@ button.bt-discussion-tip:hover .bt-discussion-tip-text { color: var(--bt-text-2)
           'conversation.started',
           'settings.updated',
         ];
-        const listeners = types.map((type) => {
-          const fn = handler(type);
-          source.addEventListener(type, fn);
-          return [type, fn];
-        });
-        source.onerror = () => {
-          if (!closed) dispatch({ type: 'taskConnection', groupId, offline: true });
-          uiReport({ kind: 'sse-error', groupId, readyState: source.readyState });
-        };
-        return () => {
-          closed = true;
+        let listeners = [];
+        const disconnect = () => {
+          if (!source) return;
           for (const [type, fn] of listeners) source.removeEventListener(type, fn);
           source.onerror = null;
           source.close();
+          source = null;
+        };
+        const connect = () => {
+          if (closed) return;
+          const owner = new EventSource(`${ROUTES.events}?groupId=${encodeURIComponent(groupId)}${cursor ? '&after=' + encodeURIComponent(cursor) : ''}`);
+          source = owner;
+          listeners = types.map((type) => {
+            const fn = handler(type, owner);
+            owner.addEventListener(type, fn);
+            return [type, fn];
+          });
+          owner.onerror = () => {
+            if (closed || owner !== source) return;
+            dispatch({ type: 'taskConnection', groupId, offline: true });
+            uiReport({ kind: 'sse-error', groupId, readyState: owner.readyState });
+            disconnect();
+            reconnect = setTimeout(connect, retryDelay);
+            retryDelay = Math.min(retryDelay * 2, 10000);
+          };
+        };
+        connect();
+        return () => {
+          closed = true;
+          clearTimeout(reconnect);
+          disconnect();
         };
       }, [groupId, dispatch]);
     }
@@ -7564,17 +8015,17 @@ button.bt-discussion-tip:hover .bt-discussion-tip-text { color: var(--bt-text-2)
       const footer = tab === 'messages' || tab === 'sidebar'
         ? h(React.Fragment, null,
             h('button', { key: 'reset', type: 'button', style: { ...S.smallBtn, marginRight: 'auto' }, disabled: busy, onClick: () => { if (tab === 'sidebar') setDirectEdit(true); else setEdits({ ...DEFAULT_CHAT_DISPLAY_SETTINGS }); setError(''); } }, '恢复默认'),
-            h('button', { key: 'cancel', type: 'button', style: S.smallBtn, disabled: busy, onClick: onClose }, '取消'),
+            h('button', { key: 'cancel', type: 'button', style: S.smallBtn, onClick: onClose }, busy ? '关闭' : '取消'),
             h('button', { key: 'save', type: 'button', style: S.primaryBtn, disabled: busy || !dirty, onClick: save }, busy ? '保存中…' : '保存设置'),
           )
-        : h('button', { key: 'close', type: 'button', style: S.primaryBtn, disabled: busy, onClick: onClose }, '关闭');
+        : h('button', { key: 'close', type: 'button', style: S.primaryBtn, onClick: onClose }, '关闭');
 
       return h(
         Modal,
         {
           title: '设置',
           width: 860,
-          onClose: () => { if (!busy) onClose(); },
+          onClose,
           footer,
         },
         h(
@@ -9120,7 +9571,12 @@ body[data-ds-dark-theme] .bt-advisor { background:#1b1d22; color:#e4e9f1; border
       const sections = hub && !collapsed[preference]
         ? { ...collapsed, [SECTION_DIRECT]: true, [SECTION_GROUPS]: false, [preference]: true }
         : collapsed;
-      const activeGroupId = (index && index.activeGroupId) || localActive;
+      // A click must win over the last published active row until the page
+      // publishes the group the click navigated to.
+      const activeGroupId = localActive || (index && index.activeGroupId) || null;
+      React.useEffect(() => {
+        if (localActive && index?.activeGroupId === localActive) setLocalActive(null);
+      }, [index?.activeGroupId, localActive]);
       const isCollapsed = (key) => sections[key] === true;
       const toggleSection = (key) => {
         const value = !isCollapsed(key);
@@ -10348,20 +10804,43 @@ body[data-ds-dark-theme] .bt-advisor { background:#1b1d22; color:#e4e9f1; border
       const [busy, setBusy] = React.useState(false);
       const [error, setError] = React.useState('');
       const alive = React.useRef(true);
-      const inFlight = React.useRef(false);
+      const requestId = React.useRef(0);
+      const inFlight = React.useRef(null);
       const load = async nextCursor => {
-        if (inFlight.current) return;
-        inFlight.current = true; setBusy(true); setError('');
+        const groupId = target.groupId;
+        const conversationId = target.conversation.conversationId;
+        const pending = inFlight.current;
+        if (pending && pending.groupId === groupId && pending.conversationId === conversationId) return;
+        if (pending && pending.controller) pending.controller.abort();
+        const token = ++requestId.current;
+        const controller = typeof AbortController === 'function' ? new AbortController() : null;
+        inFlight.current = { groupId, conversationId, token, controller };
+        setBusy(true); setError('');
         try {
-          const page = await api.conversations(target.groupId, { conversationId: target.conversation.conversationId, cursor: nextCursor, limit: 100 });
-          if (!alive.current) return;
-          if (page.conversation?.conversationId !== target.conversation.conversationId) throw new Error(uiT('会话历史与所选会话不匹配'));
+          const page = await api.conversations(groupId, { conversationId, cursor: nextCursor, limit: 100, ...(controller ? { signal: controller.signal } : {}) });
+          if (!alive.current || requestId.current !== token) return;
+          if (page.conversation?.conversationId !== conversationId) throw new Error(uiT('会话历史与所选会话不匹配'));
           setBindings(current => [...new Map([...current, ...(page.sessionBindings || [])].map(binding => [binding.bindingId || binding.sessionId, binding])).values()]);
           setCursor(page.nextCursor); setHasMore(page.hasMore === true);
-        } catch (reason) { if (alive.current) setError(String(reason?.message || reason)); }
-        finally { inFlight.current = false; if (alive.current) setBusy(false); }
+        } catch (reason) {
+          if (!alive.current || requestId.current !== token) return;
+          if (reason?.name === 'AbortError' || controller?.signal?.aborted) return;
+          setError(String(reason?.message || reason));
+        }
+        finally {
+          if (inFlight.current?.token === token) inFlight.current = null;
+          if (alive.current && requestId.current === token) setBusy(false);
+        }
       };
-      React.useEffect(() => { alive.current = true; void load(null); return () => { alive.current = false; }; }, [target.groupId, target.conversation.conversationId]);
+      React.useEffect(() => {
+        alive.current = true;
+        requestId.current += 1;
+        if (inFlight.current?.controller) inFlight.current.controller.abort();
+        inFlight.current = null;
+        setBindings([]); setCursor(null); setHasMore(false); setBusy(false); setError('');
+        void load(null);
+        return () => { alive.current = false; requestId.current += 1; if (inFlight.current?.controller) inFlight.current.controller.abort(); inFlight.current = null; };
+      }, [target.groupId, target.conversation.conversationId]);
       return h(Modal, { title: conversationLabel(target.conversation) + ' · ' + uiT('查看本会话日志'), onClose },
         error ? h('div', { role: 'alert', style: S.errorBanner }, error) : null,
         !bindings.length && !busy && !error ? h('p', null, '本会话尚无日志') : null,
@@ -11160,7 +11639,7 @@ body[data-ds-dark-theme] .bt-advisor { background:#1b1d22; color:#e4e9f1; border
           if (aliveRef.current) setBusy(false);
         }
       };
-      const close = () => { if (!busyRef.current) onClose(); };
+      const close = onClose;
       return h(Modal, {
         title: current ? '当前项目' : '引入文件夹 / 项目',
         className: 'bt-project-dialog',
@@ -11170,7 +11649,7 @@ body[data-ds-dark-theme] .bt-advisor { background:#1b1d22; color:#e4e9f1; border
         footer: locked ? null : [
           current ? h('button', { key: 'remove', type: 'button', style: { ...S.ghostBtn, marginRight: 'auto', color: 'var(--bt-danger-text)' },
             disabled: busy || picking || locked, title: '移除项目，恢复默认工作目录', onClick: () => void submit(true) }, '移除项目') : null,
-          h('button', { key: 'cancel', type: 'button', style: S.ghostBtn, disabled: busy, onClick: close }, '取消'),
+          h('button', { key: 'cancel', type: 'button', style: S.ghostBtn, onClick: close }, busy ? '关闭' : '取消'),
           h('button', { key: 'save', type: 'button', style: S.primaryBtn, disabled: busy || picking || locked || unchanged, onClick: () => void submit() }, busy ? '保存中…' : current ? '更换' : '引入项目'),
         ],
       },
@@ -11279,11 +11758,36 @@ body[data-ds-dark-theme] .bt-advisor { background:#1b1d22; color:#e4e9f1; border
       const [mentions, setMentionsState] = React.useState([]);
       const [picker, setPicker] = React.useState(null);
       const [pickerIndex, setPickerIndex] = React.useState(0);
-      const [sending, setSending] = React.useState(false);
+      const [sendingGroups, setSendingGroups] = React.useState(() => new Set());
       const [draftAttachments, setDraftAttachmentsState] = React.useState([]);
       const draftsRef = React.useRef(new Map());
       const draftRef = React.useRef({ groupId: group?.groupId, conversationId: currentConversationId(group), revision: 0, text: '', mentions: [], attachments: [] });
-      const inFlightRef = React.useRef(null);
+      // One in-flight request per chat, not one for the whole composer. A slow
+      // send in chat A must never block writing or sending in chat B.
+      const inFlightRef = React.useRef(new Map());
+      const [unconfirmedSends, setUnconfirmedSends] = React.useState(() => new Map());
+      const unconfirmed = unconfirmedSends.get(group?.groupId);
+      const setUnconfirmed = (groupId, item) => setUnconfirmedSends(current => {
+        const next = new Map(current instanceof Map ? current : []);
+        if (item) next.set(groupId, item); else next.delete(groupId);
+        return next;
+      });
+      React.useEffect(() => {
+        if (unconfirmed && (state.messagesByGroup?.[group?.groupId] || []).some(message => !message.clientPending && message.requestId === unconfirmed.snapshot.requestId)) {
+          setUnconfirmed(group.groupId, null);
+        }
+      }, [unconfirmed, group?.groupId, state.messagesByGroup]);
+      const sending = sendingGroups.has(group?.groupId) || inFlightRef.current.has(group?.groupId);
+      const setGroupSending = (groupId, value) => {
+        if (groupId === undefined || groupId === null) return;
+        setSendingGroups((current) => {
+          const groups = current instanceof Set ? current : new Set();
+          if (groups.has(groupId) === value) return current;
+          const next = new Set(groups);
+          if (value) next.add(groupId); else next.delete(groupId);
+          return next;
+        });
+      };
       const groupRef = React.useRef(group);
       groupRef.current = group;
       const replyTargetRef = React.useRef(replyTarget);
@@ -11353,7 +11857,7 @@ body[data-ds-dark-theme] .bt-advisor { background:#1b1d22; color:#e4e9f1; border
         .map((item) => item.attachment);
       const attachmentsPending = draftAttachments.some((item) => item.status !== 'ready');
       const command = parseBuiltinCommand(text);
-      const canSend = !sending && !workspaceSaving && !draftIsStale && !group?.conversationStateConflict && (!attachmentsPending || !!command) && (text.trim() !== '' || readyAttachments.length > 0);
+      const canSend = !sending && !unconfirmed && !workspaceSaving && !draftIsStale && !group?.conversationStateConflict && (!attachmentsPending || !!command) && (text.trim() !== '' || readyAttachments.length > 0);
 
       React.useEffect(() => {
         const node = textareaRef.current;
@@ -11725,53 +12229,153 @@ body[data-ds-dark-theme] .bt-advisor { background:#1b1d22; color:#e4e9f1; border
         setMentions(cleaned.mentions);
         onClearReply?.();
       };
+      // Locate the exact draft object a request started from. A request may
+      // finish after the user switched chats, so draftsRef is checked too.
+      const locateDraft = (groupId, draft) => {
+        const live = groupIdRef.current === groupId ? draftRef.current : draftsRef.current.get(groupId);
+        return live === draft ? live : null;
+      };
+      const updateDraftFields = (draft, fields) => {
+        let changed = false;
+        for (const key of ['text', 'mentions', 'attachments']) {
+          if (fields[key] !== undefined && fields[key] !== draft[key]) {
+            draft[key] = fields[key];
+            changed = true;
+          }
+        }
+        if (changed) draft.revision += 1;
+        if (draftRef.current === draft) {
+          if (fields.text !== undefined) setTextState(draft.text);
+          if (fields.mentions !== undefined) setMentionsState(draft.mentions);
+          if (fields.attachments !== undefined) setDraftAttachmentsState(draft.attachments);
+        }
+        return changed;
+      };
+      const restoreFailedSend = (snapshot, draft) => {
+        const live = locateDraft(snapshot.groupId, draft);
+        if (!live) return;
+        const fields = {};
+        if (snapshot.mode === 'command') {
+          if (!snapshot.clearedText) return;
+          fields.text = live.text ? snapshot.text + '\n' + live.text : snapshot.text;
+        } else {
+          if (snapshot.clearedText) fields.text = live.text ? snapshot.text + '\n' + live.text : snapshot.text;
+          if (snapshot.clearedMentions) fields.mentions = Array.from(new Set([...(snapshot.mentions || []), ...live.mentions]));
+          if (snapshot.clearedAttachments) {
+            const liveIds = new Set(live.attachments.map(item => item.id));
+            fields.attachments = [...(snapshot.attachments || []).filter(item => !liveIds.has(item.id)), ...live.attachments];
+          }
+        }
+        updateDraftFields(live, fields);
+      };
       const adoptDraft = () => {
-        if (inFlightRef.current) return;
+        if (inFlightRef.current.has(groupRef.current?.groupId)) return;
         bindDraft(currentConversationId(groupRef.current));
         clearOldReply();
       };
       const startConversation = async (source = 'menu') => {
-        if (inFlightRef.current || workspaceSavingRef.current.has(group.groupId)) return;
+        const groupId = groupRef.current?.groupId;
+        if (inFlightRef.current.has(groupId) || workspaceSavingRef.current.has(groupId)) return;
         const reason = conversationBlockReason(groupRef.current, state.capabilities);
         if (reason) { dispatch({ type: 'error', message: reason }); return; }
         const draft = draftRef.current;
         const expectedConversationId = source === 'command' ? draft.conversationId : currentConversationId(groupRef.current);
         if (expectedConversationId !== currentConversationId(groupRef.current)) { dispatch({ type: 'error', message: '聊天已开始新会话，草稿已保留' }); return; }
-        const snapshot = { groupId: draft.groupId, expectedConversationId, revision: draft.revision,
-          requestId: 'new-' + Date.now().toString(36) + '-' + Math.random().toString(36).slice(2), replyId: replyTargetRef.current?.messageId };
-        inFlightRef.current = snapshot;
-        setSending(true);
+        const snapshot = { mode: 'command', groupId: draft.groupId, expectedConversationId, revision: draft.revision,
+          replyId: replyTargetRef.current?.messageId, text: draft.text,
+          requestId: 'new-' + Date.now().toString(36) + '-' + Math.random().toString(36).slice(2) };
+        snapshot.clearedRevision = snapshot.revision;
+        if (source === 'command' && parseBuiltinCommand(draft.text)?.valid && draft.text !== '') {
+          // Clicking Enter gives immediate feedback and frees the input for the
+          // next draft. The request still owns only this exact draft revision.
+          draft.text = '';
+          draft.revision += 1;
+          if (draftRef.current === draft) setTextState('');
+          snapshot.clearedText = true;
+          snapshot.clearedRevision = draft.revision;
+        }
+        inFlightRef.current.set(snapshot.groupId, snapshot);
+        setGroupSending(snapshot.groupId, true);
         try {
           const response = await api.action('conversation.new', { groupId: snapshot.groupId, expectedConversationId, requestId: snapshot.requestId });
           const result = response.result;
           dispatch({ type: 'conversationState', groupId: snapshot.groupId, data: result });
-          if (draftRef.current === draft && groupIdRef.current === snapshot.groupId) {
+          const live = locateDraft(snapshot.groupId, draft);
+          if (live) {
             // A later SSE may already know a newer segment than this response.
-            const latest = groupRef.current;
-            const id = Number(latest.conversationVersion) > Number(result.conversationVersion) ? currentConversationId(latest) : result.currentConversationId;
-            if (source === 'command' && draft.revision === snapshot.revision && parseBuiltinCommand(draft.text)?.valid) setText('');
-            bindDraft(id);
-            if (replyTargetRef.current?.messageId === snapshot.replyId) clearOldReply();
-            setPicker(null);
-            addMenu.close();
-            onConversationStarted?.(result, snapshot.groupId);
+            const latest = groupIdRef.current === snapshot.groupId ? groupRef.current : null;
+            const id = latest && Number(latest.conversationVersion) > Number(result.conversationVersion) ? currentConversationId(latest) : result.currentConversationId;
+            if (live === draftRef.current) bindDraft(id);
+            else live.conversationId = id;
+            if (live === draftRef.current && live.revision === snapshot.clearedRevision && replyTargetRef.current?.messageId === snapshot.replyId) clearOldReply();
+            if (live === draftRef.current) {
+              setPicker(null);
+              addMenu.close();
+              onConversationStarted?.(result, snapshot.groupId);
+            }
           }
           dispatch({ type: 'flash', message: '已开始新会话' });
         } catch (error) {
+          restoreFailedSend(snapshot, draft);
           reportRequestError(error, snapshot.groupId);
         } finally {
-          if (inFlightRef.current === snapshot) { inFlightRef.current = null; setSending(false); }
+          if (inFlightRef.current.get(snapshot.groupId) === snapshot) {
+            inFlightRef.current.delete(snapshot.groupId);
+            setGroupSending(snapshot.groupId, false);
+          }
         }
       };
       if (conversationControlRef) conversationControlRef.current = { groupId: group?.groupId, startConversation };
 
+      const finishSending = async (snapshot, draft, payload) => {
+        inFlightRef.current.set(snapshot.groupId, snapshot);
+        setGroupSending(snapshot.groupId, true);
+        const controller = new AbortController();
+        const timer = setTimeout(() => controller.abort(), 15000);
+        try {
+          const response = await api.action('message.post', payload, { signal: controller.signal });
+          const result = response?.result || {};
+          if (result.message && result.message.messageId) {
+            dispatch({ type: 'messagePosted', groupId: snapshot.groupId, message: result.message, replaceMessageId: snapshot.pendingMessageId });
+          } else {
+            dispatch({ type: 'pendingMessageRemoved', groupId: snapshot.groupId, messageId: snapshot.pendingMessageId });
+          }
+          setUnconfirmed(snapshot.groupId, null);
+          const live = locateDraft(snapshot.groupId, draft);
+          if (live && live === draftRef.current) {
+            if (live.revision === snapshot.clearedRevision && replyTargetRef.current?.messageId === snapshot.replyId) clearOldReply();
+            setPicker(null); setPickerIndex(0); addMenu.close();
+            onSent?.();
+          }
+        } catch (error) {
+          const uncertain = state.capabilities?.sendIdempotency && (!error.status || error.status >= 500 || error.details?.retryable === true);
+          if (uncertain) {
+            setUnconfirmed(snapshot.groupId, { snapshot, draft, payload });
+          } else {
+            setUnconfirmed(snapshot.groupId, null);
+            dispatch({ type: 'pendingMessageRemoved', groupId: snapshot.groupId, messageId: snapshot.pendingMessageId });
+            restoreFailedSend(snapshot, draft);
+          }
+          reportRequestError(error, snapshot.groupId);
+        } finally {
+          clearTimeout(timer);
+          if (inFlightRef.current.get(snapshot.groupId) === snapshot) {
+            inFlightRef.current.delete(snapshot.groupId);
+            setGroupSending(snapshot.groupId, false);
+          }
+        }
+      };
+
       const send = async () => {
-        if (inFlightRef.current || workspaceSavingRef.current.has(group.groupId)) return;
+        const groupId = groupRef.current?.groupId;
+        if (inFlightRef.current.has(groupId) || unconfirmedSends.has(groupId) || workspaceSavingRef.current.has(groupId)) return;
         if (groupRef.current?.conversationStateConflict) { dispatch({ type: 'error', message: '正在刷新会话状态，请稍后重试' }); return; }
         const draft = draftRef.current;
         const command = parseBuiltinCommand(draft.text);
         if (command) {
           if (!command.valid) { dispatch({ type: 'error', message: '请单独发送 /new' }); return; }
+          setPicker(null);
+          setPickerIndex(0);
           return startConversation('command');
         }
         if (draft.conversationId !== currentConversationId(groupRef.current)) { dispatch({ type: 'error', message: '聊天已开始新会话，草稿已保留' }); return; }
@@ -11779,31 +12383,41 @@ body[data-ds-dark-theme] .bt-advisor { background:#1b1d22; color:#e4e9f1; border
         if (draft.attachments.some(item => item.status !== 'ready')) return;
         const trimmedText = draft.text.trim();
         if (!trimmedText && !attachments.length) return;
-        const snapshot = { groupId: draft.groupId, expectedConversationId: draft.conversationId, revision: draft.revision,
-          replyId: replyTargetRef.current?.messageId, requestId: 'send-' + Date.now().toString(36) + '-' + Math.random().toString(36).slice(2) };
+        const requestId = 'send-' + Date.now().toString(36) + '-' + Math.random().toString(36).slice(2);
+        const snapshot = { mode: 'message', groupId: draft.groupId, expectedConversationId: draft.conversationId, revision: draft.revision,
+          replyId: replyTargetRef.current?.messageId, requestId, pendingMessageId: 'pending-' + requestId,
+          text: draft.text, mentions: draft.mentions, attachments: draft.attachments };
         const stillMentioned = draft.mentions.filter(membershipId => {
           const entry = memberEntries.find(candidate => candidate.member.membershipId === membershipId);
           return entry && trimmedText.includes('@' + entry.bot.name);
         });
-        inFlightRef.current = snapshot;
-        setSending(true);
-        try {
-          await api.action('message.post', {
-            groupId: snapshot.groupId, expectedConversationId: snapshot.expectedConversationId, requestId: snapshot.requestId,
-            text: trimmedText, mentions: stillMentioned, replyTo: snapshot.replyId,
-            attachments: attachments.map(attachment => ({ attachmentId: attachment.attachmentId, name: attachment.name, bytes: attachment.bytes })),
-          });
-          if (draftRef.current === draft && groupIdRef.current === snapshot.groupId) {
-            if (draft.revision === snapshot.revision && replyTargetRef.current?.messageId === snapshot.replyId) {
-              autoReplyMentionRef.current = null;
-              setText(''); setMentions([]); setDraftAttachments([]);
-              onClearReply?.();
-            }
-            setPicker(null); setPickerIndex(0); addMenu.close();
-            onSent?.();
+        const attachmentPayload = attachments.map(attachment => ({ attachmentId: attachment.attachmentId, name: attachment.name, bytes: attachment.bytes }));
+        const maxSeq = (state.messagesByGroup?.[snapshot.groupId] || []).filter(item => !item.clientPending)
+          .reduce((max, item) => Math.max(max, Number(item.seq) || 0), 0);
+        dispatch({ type: 'messagePosted', groupId: snapshot.groupId, message: {
+          messageId: snapshot.pendingMessageId, groupId: snapshot.groupId, conversationId: snapshot.expectedConversationId,
+          seq: maxSeq + 0.5, createdAt: Date.now(), text: trimmedText, mentions: stillMentioned,
+          attachments: attachmentPayload, author: { type: 'human', name: '用户' }, status: 'pending', kind: 'chat',
+          replyTo: snapshot.replyId, clientPending: true, requestId,
+        } });
+        snapshot.clearedRevision = snapshot.revision;
+        if (draft.text !== '') { draft.text = ''; snapshot.clearedText = true; }
+        if (draft.mentions.length) { draft.mentions = []; snapshot.clearedMentions = true; }
+        if (draft.attachments.length) { draft.attachments = []; snapshot.clearedAttachments = true; }
+        if (snapshot.clearedText || snapshot.clearedMentions || snapshot.clearedAttachments) {
+          draft.revision += 1;
+          snapshot.clearedRevision = draft.revision;
+          if (draftRef.current === draft) {
+            if (snapshot.clearedText) setTextState('');
+            if (snapshot.clearedMentions) setMentionsState([]);
+            if (snapshot.clearedAttachments) setDraftAttachmentsState([]);
           }
-        } catch (error) { reportRequestError(error, snapshot.groupId); }
-        finally { if (inFlightRef.current === snapshot) { inFlightRef.current = null; setSending(false); } }
+        }
+        return finishSending(snapshot, draft, {
+          groupId: snapshot.groupId, expectedConversationId: snapshot.expectedConversationId, requestId: snapshot.requestId,
+          text: trimmedText, mentions: stillMentioned, replyTo: snapshot.replyId,
+          attachments: attachmentPayload,
+        });
       };
 
       const onKeyDown = (event) => {
@@ -12035,6 +12649,11 @@ body[data-ds-dark-theme] .bt-advisor { background:#1b1d22; color:#e4e9f1; border
               )
             : null,
           renderPicker(),
+          unconfirmed ? h('div', { role: 'status', style: { ...S.replyBar, alignItems: 'center' } },
+            h('span', null, uiT('上一条消息的发送结果待确认')),
+            h('button', { type: 'button', style: S.smallBtn, disabled: sending || workspaceSaving, onClick: () => {
+              if (!inFlightRef.current.has(unconfirmed.snapshot.groupId)) void finishSending(unconfirmed.snapshot, unconfirmed.draft, unconfirmed.payload);
+            } }, uiT('重新确认发送'))) : null,
           draftIsStale ? h('div', { role: 'status', className: 'bt-draft-conversation-warning', style: { ...S.replyBar, alignItems: 'center' } },
             h('span', null, '聊天已开始新会话，草稿已保留'),
             h('button', { type: 'button', style: S.smallBtn, disabled: sending, onClick: adoptDraft }, '将草稿用于当前会话')) : null,
@@ -12425,6 +13044,7 @@ body[data-ds-dark-theme] .bt-advisor { background:#1b1d22; color:#e4e9f1; border
       const [folder, setFolder] = React.useState(group ? group.folderId || '' : folderId || '');
       const avatarFileRef = React.useRef(null);
       const [busy, setBusy] = React.useState(false);
+      const busyRef = React.useRef(false);
       const [error, setError] = React.useState('');
 
       const randomizeAvatar = () => {
@@ -12444,7 +13064,10 @@ body[data-ds-dark-theme] .bt-advisor { background:#1b1d22; color:#e4e9f1; border
         }
       };
 
+      const close = onClose;
       const submit = async () => {
+        if (busyRef.current) return;
+        busyRef.current = true;
         setBusy(true);
         setError('');
         try {
@@ -12452,10 +13075,12 @@ body[data-ds-dark-theme] .bt-advisor { background:#1b1d22; color:#e4e9f1; border
           const result = group
             ? await api.action('group.update', { groupId: group.groupId, ...payload })
             : await api.action('group.create', payload);
-          onSaved({ group: result && result.result, created: !group });
+          const saved = actionEntity(result, 'group');
+          onSaved({ group: saved && saved.groupId ? saved : group || null, created: !group });
         } catch (reason) {
           setError(String(reason && reason.message ? reason.message : reason));
         } finally {
+          busyRef.current = false;
           setBusy(false);
         }
       };
@@ -12465,10 +13090,10 @@ body[data-ds-dark-theme] .bt-advisor { background:#1b1d22; color:#e4e9f1; border
           title: group ? '编辑群信息' : '新建群 / 话题',
           subtitle: '群头像会显示在左侧群列表和聊天顶部。',
           width: 640,
-          onClose,
+          onClose: close,
           footer: [
-            h('button', { key: 'cancel', style: S.ghostBtn, disabled: busy, onClick: onClose }, '取消'),
-            h('button', { key: 'ok', style: S.primaryBtn, disabled: busy, onClick: () => void submit() }, group ? '保存' : '创建'),
+            h('button', { key: 'cancel', style: S.ghostBtn, onClick: close }, busy ? '关闭' : '取消'),
+            h('button', { key: 'ok', style: S.primaryBtn, disabled: busy, onClick: () => void submit() }, group ? (busy ? '保存中…' : '保存') : (busy ? '创建中…' : '创建')),
           ],
         },
         error ? h('div', { style: { ...S.errorBanner, borderRadius: 8, marginBottom: 10 } }, error) : null,
@@ -12573,23 +13198,29 @@ body[data-ds-dark-theme] .bt-advisor { background:#1b1d22; color:#e4e9f1; border
     function renderFolderFormDialog({ folder, onClose, onSaved }) {
       const [title, setTitle] = React.useState(folder ? folder.title : '');
       const [busy, setBusy] = React.useState(false);
+      const busyRef = React.useRef(false);
       const [error, setError] = React.useState('');
+      const close = onClose;
       const submit = async () => {
+        if (busyRef.current) return;
         const name = title.trim();
         if (!name) {
           setError('请先填写分组名称。');
           return;
         }
+        busyRef.current = true;
         setBusy(true);
         setError('');
         try {
           const result = folder
             ? await api.action('folder.update', { folderId: folder.folderId, title: name })
             : await api.action('folder.create', { title: name });
-          onSaved({ folder: result && result.result, created: !folder });
+          const saved = actionEntity(result, 'folder');
+          onSaved({ folder: saved && saved.folderId ? saved : folder || null, created: !folder });
         } catch (reason) {
           setError(String(reason && reason.message ? reason.message : reason));
         } finally {
+          busyRef.current = false;
           setBusy(false);
         }
       };
@@ -12599,10 +13230,10 @@ body[data-ds-dark-theme] .bt-advisor { background:#1b1d22; color:#e4e9f1; border
           title: folder ? '重命名分组' : '新建分组',
           subtitle: '分组只影响左侧群聊列表的整理方式，不会移动或删除群内消息。',
           width: 420,
-          onClose,
+          onClose: close,
           footer: [
-            h('button', { key: 'cancel', style: S.ghostBtn, disabled: busy, onClick: onClose }, '取消'),
-            h('button', { key: 'ok', style: S.primaryBtn, disabled: busy, onClick: () => void submit() }, folder ? '保存' : '创建'),
+            h('button', { key: 'cancel', style: S.ghostBtn, onClick: close }, busy ? '关闭' : '取消'),
+            h('button', { key: 'ok', style: S.primaryBtn, disabled: busy, onClick: () => void submit() }, folder ? (busy ? '保存中…' : '保存') : (busy ? '创建中…' : '创建')),
           ],
         },
         error ? h('div', { style: { ...S.errorBanner, borderRadius: 8, marginBottom: 10 } }, error) : null,
@@ -12802,7 +13433,7 @@ body[data-ds-dark-theme] .bt-advisor { background:#1b1d22; color:#e4e9f1; border
     }
 
 
-    function renderBotFormDialog({ bot, modelCatalog, onClose, onSaved }) {
+    function renderBotFormDialog({ bot, modelCatalog, onClose, onSaved, onCreated }) {
       const editing = !!bot;
       const groups = modelCatalog.groups || [];
       const defaultProvider = bot ? bot.provider : groups[0] && groups[0].id;
@@ -12817,6 +13448,8 @@ body[data-ds-dark-theme] .bt-advisor { background:#1b1d22; color:#e4e9f1; border
       const [reasoningEffort, setReasoningEffort] = React.useState(bot ? bot.reasoningEffort || '' : '');
       const [error, setError] = React.useState('');
       const [busy, setBusy] = React.useState(false);
+      const busyRef = React.useRef(false);
+      const createdBotIdRef = React.useRef('');
       const [botMd, setBotMd] = React.useState('');
       const [personaLoaded, setPersonaLoaded] = React.useState(!editing);
       const [personaStatus, setPersonaStatus] = React.useState('');
@@ -12936,24 +13569,35 @@ body[data-ds-dark-theme] .bt-advisor { background:#1b1d22; color:#e4e9f1; border
         }
       };
 
+      const close = onClose;
       const submit = async () => {
+        if (busyRef.current) return;
         if (!name.trim()) {
           setError('请先填写显示名。');
           return;
         }
+        busyRef.current = true;
         setBusy(true);
         setError('');
         try {
           const payload = { name: name.trim(), signature: signature.trim(), avatar, provider, model, reasoningEffort };
-          let botId = editing ? bot.botId : '';
+          let botId = editing ? bot.botId : createdBotIdRef.current;
           if (editing) {
             await api.action('bot.update', { botId: bot.botId, ...payload });
             if (personaLoaded) {
               await api.filePut(bot.botId, 'bot', botMd);
             }
           } else {
-            const result = await api.action('bot.create', payload);
-            botId = (result && result.result && result.result.botId) || '';
+            if (!botId) {
+              const result = await api.action('bot.create', payload);
+              botId = (result && result.result && result.result.botId) || '';
+              if (botId) {
+                createdBotIdRef.current = botId;
+                // Surface the server-created bot and its direct chat right away.
+                // If saving BOT.md fails, a retry only saves the persona.
+                if (onCreated) onCreated({ botId, created: true, result });
+              }
+            }
             if (botId) {
               await api.filePut(botId, 'bot', botMd);
             }
@@ -12963,13 +13607,15 @@ body[data-ds-dark-theme] .bt-advisor { background:#1b1d22; color:#e4e9f1; border
         } catch (reason) {
           setError(String(reason && reason.message ? reason.message : reason));
         } finally {
+          busyRef.current = false;
           setBusy(false);
         }
       };
 
       const deleteBot = async () => {
-        if (!editing) return;
+        if (!editing || busyRef.current) return;
         if (!window.confirm(uiT('删除 Bot「{name}」？它会从所有群移除，单聊与单聊消息也会一并删除。', { name: bot.name }))) return;
+        busyRef.current = true;
         setBusy(true);
         try {
           await api.action('bot.delete', { botId: bot.botId });
@@ -12977,6 +13623,7 @@ body[data-ds-dark-theme] .bt-advisor { background:#1b1d22; color:#e4e9f1; border
         } catch (reason) {
           setError(String(reason && reason.message ? reason.message : reason));
         } finally {
+          busyRef.current = false;
           setBusy(false);
         }
       };
@@ -12989,13 +13636,13 @@ body[data-ds-dark-theme] .bt-advisor { background:#1b1d22; color:#e4e9f1; border
             ? '调整它的模型与人格设定；所有 Bot 默认具备完整工具权限。'
             : '创建一个可复用的 Agent：定好它是谁、用什么模型。',
           width: 720,
-          onClose,
+          onClose: close,
           footer: [
             editing
               ? h('button', { key: 'del', style: { ...S.dangerBtn, marginRight: 'auto' }, disabled: busy, onClick: () => void deleteBot() }, '删除 Bot')
               : null,
-            h('button', { key: 'cancel', style: S.ghostBtn, disabled: busy, onClick: onClose }, '取消'),
-            h('button', { key: 'ok', style: S.primaryBtn, disabled: !canSubmit, onClick: () => void submit() }, editing ? '保存' : '创建 Bot'),
+            h('button', { key: 'cancel', style: S.ghostBtn, onClick: close }, busy ? '关闭' : '取消'),
+            h('button', { key: 'ok', style: S.primaryBtn, disabled: !canSubmit, onClick: () => void submit() }, editing ? (busy ? '保存中…' : '保存') : (busy ? '创建中…' : '创建 Bot')),
           ],
         },
         error ? h('div', { style: { ...S.errorBanner, borderRadius: 8, marginBottom: 12 } }, error) : null,
@@ -13259,8 +13906,11 @@ body[data-ds-dark-theme] .bt-advisor { background:#1b1d22; color:#e4e9f1; border
       const [botId, setBotId] = React.useState(available[0] ? available[0].botId : '');
       const [error, setError] = React.useState('');
       const [busy, setBusy] = React.useState(false);
+      const busyRef = React.useRef(false);
+      const close = onClose;
       const submit = async () => {
-        if (!botId) return;
+        if (!botId || busyRef.current) return;
+        busyRef.current = true;
         setBusy(true);
         try {
           await api.action('member.add', { groupId: group.groupId, botId });
@@ -13268,6 +13918,7 @@ body[data-ds-dark-theme] .bt-advisor { background:#1b1d22; color:#e4e9f1; border
         } catch (reason) {
           setError(String(reason && reason.message ? reason.message : reason));
         } finally {
+          busyRef.current = false;
           setBusy(false);
         }
       };
@@ -13275,10 +13926,10 @@ body[data-ds-dark-theme] .bt-advisor { background:#1b1d22; color:#e4e9f1; border
         Modal,
         {
           title: uiT('添加成员到「{title}」', { title: group.title }),
-          onClose,
+          onClose: close,
           footer: [
-            h('button', { key: 'cancel', style: S.ghostBtn, onClick: onClose }, '取消'),
-            h('button', { key: 'ok', style: S.primaryBtn, disabled: busy || !botId, onClick: () => void submit() }, '添加'),
+            h('button', { key: 'cancel', style: S.ghostBtn, onClick: close }, busy ? '关闭' : '取消'),
+            h('button', { key: 'ok', style: S.primaryBtn, disabled: busy || !botId, onClick: () => void submit() }, busy ? '添加中…' : '添加'),
           ],
         },
         error ? h('div', { style: { ...S.errorBanner, borderRadius: 8, marginBottom: 10 } }, error) : null,
@@ -13316,8 +13967,11 @@ body[data-ds-dark-theme] .bt-advisor { background:#1b1d22; color:#e4e9f1; border
       const [instructions, setInstructions] = React.useState('');
       const [error, setError] = React.useState('');
       const [busy, setBusy] = React.useState(false);
+      const busyRef = React.useRef(false);
+      const close = onClose;
       const submit = async () => {
-        if (!reviewerMembershipId || stale || busy) return;
+        if (!reviewerMembershipId || stale || busyRef.current) return;
+        busyRef.current = true;
         setBusy(true);
         setError('');
         try {
@@ -13334,6 +13988,7 @@ body[data-ds-dark-theme] .bt-advisor { background:#1b1d22; color:#e4e9f1; border
           onConversationError?.(reason, group.groupId);
           setError(String(reason && reason.message ? reason.message : reason));
         } finally {
+          busyRef.current = false;
           setBusy(false);
         }
       };
@@ -13341,10 +13996,10 @@ body[data-ds-dark-theme] .bt-advisor { background:#1b1d22; color:#e4e9f1; border
         Modal,
         {
           title: '请人评审',
-          onClose,
+          onClose: close,
           footer: [
-            h('button', { key: 'cancel', style: S.ghostBtn, onClick: onClose }, '取消'),
-            h('button', { key: 'ok', style: S.primaryBtn, disabled: busy || !reviewerMembershipId || stale, onClick: () => void submit() }, '发起评审'),
+            h('button', { key: 'cancel', style: S.ghostBtn, onClick: close }, busy ? '关闭' : '取消'),
+            h('button', { key: 'ok', style: S.primaryBtn, disabled: busy || !reviewerMembershipId || stale, onClick: () => void submit() }, busy ? '发起中…' : '发起评审'),
           ],
         },
         error ? h('div', { style: { ...S.errorBanner, borderRadius: 8, marginBottom: 10 } }, error) : null,
@@ -13499,9 +14154,10 @@ body[data-ds-dark-theme] .bt-advisor { background:#1b1d22; color:#e4e9f1; border
         ...(value === 'custom' ? {} : { rounds: Number(value), [current.mode + 'Rounds']: Number(value) }),
       }));
       const roundRange = discussionRoundRange(draft);
-      return h(Modal, { title: draft.mode === 'debate' ? '发起辩论' : '发起讨论', className: 'bt-discussion-dialog', width: 640, onClose,
-        footer: [h('button', { key: 'cancel', type: 'button', style: S.ghostBtn, onClick: onClose }, '取消'),
-          h('button', { key: 'ok', type: 'button', style: S.primaryBtn, disabled: busy || stale || !!validation, onClick: () => void submit() }, draft.mode === 'debate' ? '开始辩论' : '开始讨论')] },
+      const close = onClose;
+      return h(Modal, { title: draft.mode === 'debate' ? '发起辩论' : '发起讨论', className: 'bt-discussion-dialog', width: 640, onClose: close,
+        footer: [h('button', { key: 'cancel', type: 'button', style: S.ghostBtn, onClick: close }, busy ? '关闭' : '取消'),
+          h('button', { key: 'ok', type: 'button', style: S.primaryBtn, disabled: busy || stale || !!validation, onClick: () => void submit() }, busy ? '发起中…' : draft.mode === 'debate' ? '开始辩论' : '开始讨论')] },
         h('div', { role: 'tablist', 'aria-label': '讨论或辩论', className: 'bt-discussion-tabs' }, ['discussion', 'debate'].map(mode => h('button', {
           key: mode, id: 'bt-mode-' + mode, type: 'button', role: 'tab', 'aria-selected': draft.mode === mode, 'aria-controls': 'bt-discussion-config', tabIndex: draft.mode === mode ? 0 : -1,
           onClick: () => switchMode(mode), onKeyDown: event => { if (['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(event.key)) { event.preventDefault(); const next = event.key === 'Home' ? 'discussion' : event.key === 'End' ? 'debate' : draft.mode === 'discussion' ? 'debate' : 'discussion'; switchMode(next); event.currentTarget.parentElement?.querySelector('#bt-mode-' + next)?.focus(); } },
@@ -13707,6 +14363,32 @@ body[data-ds-dark-theme] .bt-advisor { background:#1b1d22; color:#e4e9f1; border
           !loading && !error && detail && !groups.length && !detail.summary ? h('p', { className: 'bt-discussion-hint' }, '尚无总结内容，可展开原始记录查看发言。') : null,
           missing.length ? h('p', { role: 'status', className: 'bt-discussion-hint' }, pluralUi('1 条原文已删除或不可用', '{count} 条原文已删除或不可用', missing.length)) : null,
           visible.length ? h('details', { className: 'bt-discussion-transcript' }, h('summary', null, uiT(detail?.truncated ? '已载入的原始消息（{count}）' : '全部原始消息（{count}）', { count: visible.length })), visible.map(renderSource)) : null) : null));
+    }
+
+    /** Track the compact (≤1100px) layout where the right pane is not shown. */
+    function useCompactRightPane() {
+      const query = '(max-width: 1100px)';
+      const initial = () => typeof window !== 'undefined' && typeof window.matchMedia === 'function'
+        ? !!(window.matchMedia(query) && window.matchMedia(query).matches)
+        : false;
+      const [compact, setCompact] = React.useState(initial);
+      React.useEffect(() => {
+        if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') return undefined;
+        const media = window.matchMedia(query);
+        if (!media) return undefined;
+        const update = () => setCompact(!!media.matches);
+        update();
+        if (typeof media.addEventListener === 'function') {
+          media.addEventListener('change', update);
+          return () => media.removeEventListener('change', update);
+        }
+        if (typeof media.addListener === 'function') {
+          media.addListener(update);
+          return () => media.removeListener(update);
+        }
+        return undefined;
+      }, []);
+      return compact;
     }
 
     /** Re-render the page when DSH switches the UI language. */
@@ -13928,16 +14610,54 @@ body[data-ds-dark-theme] .bt-advisor { background:#1b1d22; color:#e4e9f1; border
               offline || !drafts.length || !!item.text || drafts.some(n => n.deliveryId !== task.deliverableMessageId))) : null) : null);
     }
 
-    function BotTeamPage() {
-      // Read browser preferences per mount: initialState is module-level and
-      // would otherwise restore values from the first page load.
-      const [state, dispatch] = React.useReducer(reducer, initialState, (initial) => ({
-        ...initial,
+    function initialPageState(initial) {
+      const preferences = {
         sidebarCollapsed: readSidebarCollapsed(),
         sidebarShowDirect: readSidebarShowDirect(),
         rightPanelCollapsed: readRightPanelCollapsed(),
         sectionsCollapsed: readSectionsCollapsed(),
-      }));
+      };
+      const base = { ...initial, ...preferences };
+      const index = teamLink.getIndex();
+      if (!index || !Array.isArray(index.groups) || !Array.isArray(index.bots)) return base;
+      const groups = index.groups;
+      const bots = index.bots;
+      // The sidebar already loaded this index; waiting for another bootstrap
+      // just to show a title would blank the first screen on a slow link.
+      if (groups.length === 0 && bots.length === 0) return base;
+      const pendingId = teamLink.peekPendingGroupId();
+      const activeGroupId = pendingId && groups.some((group) => group.groupId === pendingId)
+        ? pendingId
+        : index.activeGroupId && groups.some((group) => group.groupId === index.activeGroupId)
+          ? index.activeGroupId
+          : groups[0]?.groupId ?? null;
+      const snapshot = activeGroupId ? readGroupSnapshot(activeGroupId) : null;
+      const members = snapshot && Array.isArray(snapshot.members)
+        ? snapshot.members
+        : Array.isArray(index.members) ? index.members : [];
+      return {
+        ...base,
+        loading: false,
+        bots,
+        groups,
+        folders: Array.isArray(index.folders) ? index.folders : [],
+        members,
+        config: index.config && typeof index.config === 'object' ? index.config : base.config,
+        capabilities: index.capabilities && typeof index.capabilities === 'object' ? index.capabilities : base.capabilities,
+        activeGroupId,
+        messagesByGroup: snapshot ? { [activeGroupId]: Array.isArray(snapshot.messages) ? snapshot.messages : [] } : {},
+        hasMoreByGroup: snapshot ? { [activeGroupId]: snapshot.hasMore === true } : {},
+        conversationsByGroup: snapshot ? { [activeGroupId]: Array.isArray(snapshot.conversations) ? snapshot.conversations : [] } : {},
+        conversationHasMoreByGroup: snapshot ? { [activeGroupId]: snapshot.conversationHasMore === true } : {},
+      };
+    }
+
+    function BotTeamPage() {
+      // Read browser preferences per mount: initialState is module-level and
+      // would otherwise restore values from the first page load.
+      const [state, dispatch] = React.useReducer(reducer, initialState, initialPageState);
+      const dialogRef = React.useRef(null);
+      dialogRef.current = state.dialog;
       // Host-sidebar 智能体团队 tab: while that list is mounted the page renders
       // only the conversation, because the list already lives in the sidebar.
       // The flag is live rather than persisted: a shell without the slot (or a
@@ -13962,13 +14682,59 @@ body[data-ds-dark-theme] .bt-advisor { background:#1b1d22; color:#e4e9f1; border
           folders: state.folders,
           activeGroupId: state.activeGroupId,
           config: state.config,
+          members: state.members,
+          capabilities: state.capabilities,
         });
-      }, [state.loading, state.bots, state.groups, state.folders, state.activeGroupId, state.config]);
+      }, [state.loading, state.bots, state.groups, state.folders, state.activeGroupId, state.config, state.members, state.capabilities]);
+      // Keep the last few opened groups in a bounded in-memory cache so
+      // re-entering the tab can paint their workspace before the network.
+      React.useEffect(() => {
+        if (state.loading || !state.activeGroupId) return;
+        const groupId = state.activeGroupId;
+        rememberGroupSnapshot(groupId, {
+          members: state.members.filter((member) => member.groupId === groupId),
+          messages: state.messagesByGroup[groupId] || [],
+          hasMore: state.hasMoreByGroup[groupId] === true,
+          conversations: state.conversationsByGroup[groupId] || [],
+          conversationHasMore: state.conversationHasMoreByGroup[groupId] === true,
+        });
+      }, [state.loading, state.activeGroupId, state.members, state.messagesByGroup, state.hasMoreByGroup, state.conversationsByGroup, state.conversationHasMoreByGroup]);
       useLocaleRevision();
       const refresh = useBootstrap(dispatch);
       const updates = useUpdateInfo(dispatch, state.updateInfo);
       const settingsOpen = state.dialog?.kind === 'settings';
+      const botDialogOpen = state.dialog?.kind === 'bot';
+      const compactRightPane = useCompactRightPane();
+      const rightPaneVisible = !compactRightPane && state.rightPanelCollapsed !== true;
+      const usageRequestedRef = React.useRef(new Set());
       React.useEffect(() => { if (settingsOpen) void updates.refresh(); }, [settingsOpen, updates.refresh]);
+      React.useEffect(() => {
+        if (!settingsOpen || settingsViewUnsupported) return undefined;
+        const controller = new AbortController();
+        api.settings({ signal: controller.signal }).then((data) => {
+          if (controller.signal.aborted) return;
+          if (data && data.view === 'settings') dispatch({ type: 'settingsView', data });
+          else settingsViewUnsupported = true;
+        }).catch((error) => {
+          if (error && error.name === 'AbortError') return;
+          if (error && (error.status === 404 || error.code === 'route-not-found')) settingsViewUnsupported = true;
+        });
+        return () => controller.abort();
+      }, [settingsOpen]);
+      React.useEffect(() => {
+        if (!botDialogOpen || modelsViewUnsupported) return undefined;
+        if ((state.modelCatalog?.groups || []).length > 0) return undefined;
+        const controller = new AbortController();
+        api.models({ signal: controller.signal }).then((data) => {
+          if (controller.signal.aborted) return;
+          if (data && data.view === 'models' && data.modelCatalog) dispatch({ type: 'models', modelCatalog: data.modelCatalog });
+          else modelsViewUnsupported = true;
+        }).catch((error) => {
+          if (error && error.name === 'AbortError') return;
+          if (error && (error.status === 404 || error.code === 'route-not-found')) modelsViewUnsupported = true;
+        });
+        return () => controller.abort();
+      }, [botDialogOpen]);
       const [userProfile, setUserProfile] = React.useState(null);
 
       React.useEffect(() => {
@@ -14038,6 +14804,14 @@ body[data-ds-dark-theme] .bt-advisor { background:#1b1d22; color:#e4e9f1; border
       const sessionHistory = useMessageExecution(sessionTarget);
       const historyReturnFocus = React.useRef(null);
       const returnFromSession = React.useCallback(() => setSessionTarget(null), []);
+      // A session view belongs to the group it was opened from. Switching
+      // groups must never leave the old group's session covering the new one.
+      React.useEffect(() => {
+        if (sessionTarget && sessionTarget.groupId !== state.activeGroupId) setSessionTarget(null);
+      }, [sessionTarget, state.activeGroupId]);
+      React.useEffect(() => {
+        if (conversationLogTarget && conversationLogTarget.groupId !== state.activeGroupId) setConversationLogTarget(null);
+      }, [conversationLogTarget, state.activeGroupId]);
       React.useEffect(() => {
         if (sessionTarget || !historyReturnFocus.current) return;
         if (!activeExecutionTarget && historyReturnFocus.current.isConnected) historyReturnFocus.current.focus({ preventScroll: true });
@@ -14100,24 +14874,101 @@ body[data-ds-dark-theme] .bt-advisor { background:#1b1d22; color:#e4e9f1; border
       }, [state.loading, state.bots.length, state.groups.length, state.members.length, state.activeGroupId]);
 
       React.useEffect(() => {
-        if (!state.activeGroupId) return;
+        if (!state.activeGroupId) return undefined;
+        const groupId = state.activeGroupId;
         let cancelled = false;
-        const knownMessages = state.messagesByGroup[state.activeGroupId] || [];
-        api.messages(state.activeGroupId)
-          .then((result) => {
-            if (cancelled) return;
-            dispatch({ type: 'messages', groupId: state.activeGroupId, messages: result.messages || [], hasMore: result.hasMore === true, knownMessages, data: result });
+        const controller = new AbortController();
+        const knownMessages = state.messagesByGroup[groupId] || [];
+        let retryTimer = null;
+        let chatRetries = 0;
+        const loadMessages = async () => {
+          try {
+            const result = await api.messages(groupId, undefined, { signal: controller.signal });
+            if (cancelled || controller.signal.aborted) return;
+            dispatch({ type: 'messages', groupId, messages: result.messages || [], hasMore: result.hasMore === true, knownMessages, data: result });
             uiReport({
               kind: 'messages-loaded',
-              groupId: state.activeGroupId,
+              groupId,
               count: (result.messages || []).length,
             });
-          })
-          .catch((error) => dispatch({ type: 'error', message: String(error && error.message ? error.message : error) }));
+          } catch (error) {
+            if (cancelled || controller.signal.aborted) return;
+            dispatch({ type: 'error', message: String(error && error.message ? error.message : error) });
+          }
+        };
+        const load = async () => {
+          if (!chatViewUnsupported) {
+            try {
+              const data = await api.chat(groupId, { signal: controller.signal });
+              if (cancelled || controller.signal.aborted) return;
+              if (data && data.view === 'chat' && data.messagesPage) {
+                dispatch({ type: 'chatView', groupId, data });
+                const page = data.messagesPage;
+                dispatch({ type: 'messages', groupId, messages: page.messages || [], hasMore: page.hasMore === true, knownMessages, data: page });
+                uiReport({
+                  kind: 'messages-loaded',
+                  groupId,
+                  count: (page.messages || []).length,
+                });
+                return;
+              }
+              // Older Hosts answer unknown views with the full bootstrap. Stop
+              // asking for dedicated chat views and use the messages endpoint.
+              chatViewUnsupported = true;
+            } catch (error) {
+              if (cancelled || controller.signal.aborted || (error && error.name === 'AbortError')) return;
+              if (error && (error.status === 404 || error.code === 'route-not-found')) {
+                chatViewUnsupported = true;
+              } else {
+                // 503 not-ready / auth / timeout: keep any existing snapshot in
+                // place, show a local retry prompt, do not block the shell.
+                dispatch({ type: 'error', message: String(error && error.message ? error.message : error) });
+                if ((error.status === 503 || error.code === 'not-ready') && chatRetries < 3) {
+                  const delay = [500, 1500, 3000][chatRetries++];
+                  retryTimer = setTimeout(() => {
+                    retryTimer = null;
+                    if (!cancelled) void load();
+                  }, delay);
+                }
+                return;
+              }
+            }
+          }
+          await loadMessages();
+        };
+        void load();
         return () => {
           cancelled = true;
+          controller.abort();
+          if (retryTimer !== null) clearTimeout(retryTimer);
+          retryTimer = null;
         };
       }, [state.activeGroupId, state.messagesTick]);
+
+      React.useEffect(() => {
+        const groupId = state.activeGroupId;
+        if (!rightPaneVisible || !groupId || usageViewUnsupported || usageRequestedRef.current.has(groupId)) return undefined;
+        const group = state.groups.find((item) => item.groupId === groupId);
+        if (group && group.usage !== undefined) return undefined;
+        const controller = new AbortController();
+        let settled = false;
+        usageRequestedRef.current.add(groupId);
+        api.usage({ signal: controller.signal }).then((data) => {
+          settled = true;
+          if (controller.signal.aborted) return;
+          if (data && data.view === 'usage') dispatch({ type: 'usage', data });
+          else usageViewUnsupported = true;
+        }).catch((error) => {
+          settled = true;
+          if (error && error.name === 'AbortError') return;
+          if (error && (error.status === 404 || error.code === 'route-not-found')) usageViewUnsupported = true;
+          else usageRequestedRef.current.delete(groupId);
+        });
+        return () => {
+          if (!settled) usageRequestedRef.current.delete(groupId);
+          controller.abort();
+        };
+      }, [rightPaneVisible, state.activeGroupId, state.groups]);
 
       const activeGroup = state.groups.find((group) => group.groupId === state.activeGroupId) || null;
       const conversations = state.conversationsByGroup?.[state.activeGroupId] || EMPTY_MESSAGES;
@@ -14128,11 +14979,16 @@ body[data-ds-dark-theme] .bt-advisor { background:#1b1d22; color:#e4e9f1; border
       };
       React.useEffect(() => {
         if (!state.activeGroupId || !state.capabilities?.conversations) return;
+        const groupId = state.activeGroupId;
         let cancelled = false;
-        api.conversations(state.activeGroupId).then(data => {
-          if (!cancelled) dispatch({ type: 'conversations', groupId: state.activeGroupId, data, hasMore: data.hasMore });
-        }).catch(error => { if (!cancelled) dispatch({ type: 'error', message: String(error?.message || error) }); });
-        return () => { cancelled = true; };
+        const controller = new AbortController();
+        api.conversations(groupId, { signal: controller.signal }).then(data => {
+          if (!cancelled) dispatch({ type: 'conversations', groupId, data, hasMore: data.hasMore });
+        }).catch(error => {
+          if (cancelled || controller.signal.aborted) return;
+          dispatch({ type: 'error', message: String(error?.message || error) });
+        });
+        return () => { cancelled = true; controller.abort(); };
       }, [state.activeGroupId, activeGroup?.conversationVersion, state.capabilities?.conversations]);
       const showWelcome = shouldShowWelcome(state);
       const members = state.members.filter((member) => member.groupId === state.activeGroupId);
@@ -14174,6 +15030,7 @@ body[data-ds-dark-theme] .bt-advisor { background:#1b1d22; color:#e4e9f1; border
       const [unreadFromSeq, setUnreadFromSeq] = React.useState(null);
       const scrollStateRef = React.useRef({ groupId: null, lastSeq: 0, stick: true });
       const pendingPrependRef = React.useRef(null);
+      const earlierRequestRef = React.useRef(null);
       React.useEffect(() => {
         const node = timelineRef.current;
         if (!node) return;
@@ -14184,7 +15041,7 @@ body[data-ds-dark-theme] .bt-advisor { background:#1b1d22; color:#e4e9f1; border
         } else if (pendingPrependRef.current?.metadataOnly) {
           const anchor = pendingPrependRef.current;
           pendingPrependRef.current = null;
-          node.scrollTop = anchor.top + node.scrollHeight - anchor.height;
+          if (anchor.groupId === state.activeGroupId) node.scrollTop = anchor.top + node.scrollHeight - anchor.height;
         }
       }, [conversations, state.activeGroupId]);
 
@@ -14247,6 +15104,7 @@ body[data-ds-dark-theme] .bt-advisor { background:#1b1d22; color:#e4e9f1; border
         if (pendingPrependRef.current) {
           const pending = pendingPrependRef.current;
           pendingPrependRef.current = null;
+          if (pending.groupId !== state.activeGroupId) return;
           node.scrollTop = pending.top + (node.scrollHeight - pending.height);
           scroll.stick = false;
           const tail = messages[messages.length - 1];
@@ -14412,68 +15270,121 @@ body[data-ds-dark-theme] .bt-advisor { background:#1b1d22; color:#e4e9f1; border
       };
       const loadEarlier = async () => {
         if (!activeGroup) return;
+        const groupId = activeGroup.groupId;
         const first = messages[0];
         if (!first) { await loadEarlierConversations(); return; }
+        if (state.hasMoreByGroup[groupId] !== true) return;
+        if (earlierRequestRef.current) return;
+        const token = {};
+        earlierRequestRef.current = token;
         const node = timelineRef.current;
+        // Capture the scroll anchor before the request: reading it afterwards
+        // would measure the already-grown list and jump to the wrong offset.
+        const anchor = node ? { groupId, height: node.scrollHeight, top: node.scrollTop } : null;
         try {
-          const result = await api.messages(activeGroup.groupId, first.seq);
-          if (scrollStateRef.current.groupId !== activeGroup.groupId) return;
-          if (node) pendingPrependRef.current = { height: node.scrollHeight, top: node.scrollTop };
+          const result = await api.messages(groupId, first.seq);
+          if (earlierRequestRef.current !== token) return;
+          if (scrollStateRef.current.groupId !== groupId) return;
+          if (anchor) pendingPrependRef.current = anchor;
           dispatch({
             type: 'prependMessages',
             data: result,
-            groupId: activeGroup.groupId,
+            groupId,
             messages: result.messages || [],
             hasMore: result.hasMore === true,
           });
         } catch (error) {
+          if (earlierRequestRef.current !== token) return;
           pendingPrependRef.current = null;
-          dispatch({ type: 'error', message: String(error && error.message ? error.message : error) });
+          if (scrollStateRef.current.groupId === groupId) {
+            dispatch({ type: 'error', message: String(error && error.message ? error.message : error) });
+          }
+        } finally {
+          if (earlierRequestRef.current === token) earlierRequestRef.current = null;
         }
       };
 
       const loadEarlierConversations = async () => {
         if (!activeGroup || !state.capabilities?.conversations) return;
+        const groupId = activeGroup.groupId;
+        if (state.conversationHasMoreByGroup?.[groupId] !== true) return;
+        if (earlierRequestRef.current) return;
+        const token = {};
+        earlierRequestRef.current = token;
         const first = conversations[0];
+        const node = timelineRef.current;
+        const anchor = node ? { groupId, height: node.scrollHeight, top: node.scrollTop, metadataOnly: true } : null;
         try {
-          const data = await api.conversations(activeGroup.groupId, { beforeOrdinal: first?.ordinal });
-          if (scrollStateRef.current.groupId !== activeGroup.groupId) return;
-          const node = timelineRef.current;
-          if (node) pendingPrependRef.current = { height: node.scrollHeight, top: node.scrollTop, metadataOnly: true };
-          dispatch({ type: 'conversations', groupId: activeGroup.groupId, data, hasMore: data.hasMore });
-        } catch (error) { dispatch({ type: 'error', message: String(error?.message || error) }); }
+          const data = await api.conversations(groupId, { beforeOrdinal: first?.ordinal });
+          if (earlierRequestRef.current !== token) return;
+          if (scrollStateRef.current.groupId !== groupId) return;
+          if (anchor) pendingPrependRef.current = anchor;
+          dispatch({ type: 'conversations', groupId, data, hasMore: data.hasMore });
+        } catch (error) {
+          if (earlierRequestRef.current !== token) return;
+          pendingPrependRef.current = null;
+          if (scrollStateRef.current.groupId === groupId) {
+            dispatch({ type: 'error', message: String(error?.message || error) });
+          }
+        } finally {
+          if (earlierRequestRef.current === token) earlierRequestRef.current = null;
+        }
       };
 
       const closeDialog = () => dispatch({ type: 'dialog', dialog: null });
-      const afterChange = () => {
-        closeDialog();
+      const closeDialogFrom = (sourceDialog) => {
+        if (!sourceDialog || dialogRef.current === sourceDialog) closeDialog();
+      };
+      const afterChangeFrom = (sourceDialog) => {
+        closeDialogFrom(sourceDialog);
         dispatch({ type: 'refreshTick' });
       };
-      const afterGroupSaved = (result) => {
-        closeDialog();
-        const group = result && result.group;
-        if (group && group.groupId) dispatch({ type: 'selectGroup', groupId: group.groupId });
-        // A new/moved group may live in a collapsed section; reveal its scope.
-        dispatch({ type: 'sectionCollapsed', key: 'groups', collapsed: false });
-        if (group && group.folderId) {
-          dispatch({ type: 'sectionCollapsed', key: sectionFolderKey(group.folderId), collapsed: false });
-        } else if (state.folders.length > 0) {
-          dispatch({ type: 'sectionCollapsed', key: 'ungrouped', collapsed: false });
+      const afterGroupSaved = (result, sourceDialog) => {
+        const current = sourceDialog === undefined || dialogRef.current === sourceDialog;
+        if (current) closeDialog();
+        const group = actionEntity(result, 'group') || (result && result.group);
+        if (group && group.groupId) {
+          const isNew = !(sourceDialog && sourceDialog.group);
+          const select = current && (isNew || !state.activeGroupId || state.activeGroupId === group.groupId);
+          teamLink.upsertGroup(group, { select });
+          dispatch({ type: 'upsertGroup', group, select });
+          if (current) {
+            // A new/moved group may live in a collapsed section; reveal its scope.
+            dispatch({ type: 'sectionCollapsed', key: 'groups', collapsed: false });
+            if (group.folderId) {
+              dispatch({ type: 'sectionCollapsed', key: sectionFolderKey(group.folderId), collapsed: false });
+            } else if (state.folders.length > 0) {
+              dispatch({ type: 'sectionCollapsed', key: 'ungrouped', collapsed: false });
+            }
+          }
         }
         dispatch({ type: 'refreshTick' });
       };
-      const afterBotSaved = (result) => {
-        closeDialog();
+      const surfaceCreatedBot = (result) => {
         if (result && result.created && result.botId) {
           // Land directly in the new bot's single chat once bootstrap reloads.
+          directIntentSeq += 1;
           dispatch({ type: 'pendingDirect', botId: result.botId });
           dispatch({ type: 'sectionCollapsed', key: 'direct', collapsed: false });
         }
+      };
+      const afterBotCreated = (result) => {
+        // Partial success: the bot exists on the server even if BOT.md failed.
+        surfaceCreatedBot(result);
         dispatch({ type: 'refreshTick' });
       };
-      const afterFolderSaved = () => {
-        closeDialog();
-        dispatch({ type: 'sectionCollapsed', key: 'groups', collapsed: false });
+      const afterBotSaved = (result, sourceDialog) => {
+        const current = sourceDialog === undefined || dialogRef.current === sourceDialog;
+        if (current) closeDialog();
+        surfaceCreatedBot(result);
+        dispatch({ type: 'refreshTick' });
+      };
+      const afterFolderSaved = (result, sourceDialog) => {
+        const current = sourceDialog === undefined || dialogRef.current === sourceDialog;
+        if (current) closeDialog();
+        const folder = actionEntity(result, 'folder') || (result && result.folder);
+        if (folder && folder.folderId) dispatch({ type: 'upsertFolder', folder });
+        if (current) dispatch({ type: 'sectionCollapsed', key: 'groups', collapsed: false });
         dispatch({ type: 'refreshTick' });
       };
 
@@ -14482,14 +15393,28 @@ body[data-ds-dark-theme] .bt-advisor { background:#1b1d22; color:#e4e9f1; border
       /** Select an existing single chat, or ask the Host to create it first. */
       const openDirect = async (botId, group) => {
         if (group && group.groupId) {
+          directIntentSeq += 1;
           dispatch({ type: 'selectGroup', groupId: group.groupId });
           return;
         }
+        const token = ++directIntentSeq;
         dispatch({ type: 'pendingDirect', botId });
         try {
-          await api.action('direct.open', { botId });
-          dispatch({ type: 'refreshTick' });
+          const body = await api.action('direct.open', { botId });
+          const { groupId, group } = directOpenResult(body);
+          const current = token === directIntentSeq;
+          if (group) {
+            teamLink.upsertGroup(group, { select: current });
+            dispatch({ type: 'upsertGroup', group, select: current });
+          }
+          if (!current) return;
+          if (groupId) {
+            dispatch({ type: 'selectGroup', groupId });
+          } else {
+            dispatch({ type: 'refreshTick' });
+          }
         } catch (error) {
+          if (token !== directIntentSeq) return;
           dispatch({ type: 'pendingDirect', botId: null });
           dispatch({ type: 'error', message: String(error && error.message ? error.message : error) });
         }
@@ -14522,11 +15447,16 @@ body[data-ds-dark-theme] .bt-advisor { background:#1b1d22; color:#e4e9f1; border
       const deleteGroup = async (group) => {
         if (!group || isDirectGroup(group)) return;
         if (!window.confirm(uiT('删除群「{title}」及其全部消息？', { title: group.title }))) return;
+        const wasActive = state.activeGroupId === group.groupId;
+        dispatch({ type: 'removeGroup', groupId: group.groupId });
+        dispatch({ type: 'flash', message: uiT('已删除群「{title}」', { title: group.title }) });
         try {
           await api.action('group.delete', { groupId: group.groupId });
           dispatch({ type: 'refreshTick' });
         } catch (error) {
+          dispatch({ type: 'upsertGroup', group, select: wasActive });
           dispatch({ type: 'error', message: String(error && error.message ? error.message : error) });
+          dispatch({ type: 'refreshTick' });
         }
       };
       const deleteActiveGroup = () => deleteGroup(activeGroup);
@@ -14538,13 +15468,19 @@ body[data-ds-dark-theme] .bt-advisor { background:#1b1d22; color:#e4e9f1; border
           ? uiT('删除分组「{title}」？其中 {count} 个群会移到「未分组」，不会被删除。', { title: folder.title, count })
           : uiT('删除分组「{title}」？', { title: folder.title });
         if (!window.confirm(warning)) return;
+        const affected = state.groups.filter((group) => group.folderId === folder.folderId);
+        dispatch({ type: 'removeFolder', folderId: folder.folderId });
+        dispatch({ type: 'flash', message: uiT('已删除分组「{title}」', { title: folder.title }) });
         try {
           await api.action('folder.delete', { folderId: folder.folderId });
           dispatch({ type: 'sectionCollapsed', key: 'groups', collapsed: false });
           dispatch({ type: 'sectionCollapsed', key: 'ungrouped', collapsed: false });
           dispatch({ type: 'refreshTick' });
         } catch (error) {
+          dispatch({ type: 'upsertFolder', folder });
+          for (const group of affected) dispatch({ type: 'upsertGroup', group });
           dispatch({ type: 'error', message: String(error && error.message ? error.message : error) });
+          dispatch({ type: 'refreshTick' });
         }
       };
 
@@ -14643,7 +15579,7 @@ body[data-ds-dark-theme] .bt-advisor { background:#1b1d22; color:#e4e9f1; border
             if (!isCurrent()) throw new Error();
             dispatch({ type: 'prependMessages', groupId, messages: earlier, hasMore });
           }
-          if (modal) closeDialog();
+          if (modal && dialogRef.current === dialog) closeDialog();
           requestAnimationFrame(() => requestAnimationFrame(() => {
             if (taskPage.current.activeGroupId === groupId && !isDeletedMessage(taskPage.current, groupId, messageId)) jumpToMessage(messageId);
           }));
@@ -14654,11 +15590,17 @@ body[data-ds-dark-theme] .bt-advisor { background:#1b1d22; color:#e4e9f1; border
         'div',
         { className: 'bt-chat-view', hidden: !!sessionTarget, 'data-view': 'chat', style: { position: 'relative', height: '100%', minHeight: 0, display: sessionTarget ? 'none' : 'flex', flexDirection: 'column' } },
         state.flash ? h('div', { style: S.flash }, state.flash) : null,
+        activeGroup?.blockersStatus === 'unavailable'
+          ? h('div', { role: 'status', className: 'bt-blocker-hint', style: S.errorBanner },
+              conversationActivityHint(activeGroup))
+          : null,
         state.error
           ? h(
               'div',
-              { className: 'bt-root', style: S.errorBanner, onClick: () => dispatch({ type: 'error', message: '' }) },
-              uiT('{error}（点击关闭）', { error: uiT(state.error) }),
+              { className: 'bt-root', style: { ...S.errorBanner, display: 'flex', alignItems: 'center', gap: 8 } },
+              h('span', { style: { cursor: 'pointer' }, onClick: () => dispatch({ type: 'error', message: '' }) },
+                uiT('{error}（点击关闭）', { error: uiT(state.error) })),
+              h('button', { type: 'button', onClick: () => { dispatch({ type: 'refreshTick' }); dispatch({ type: 'messagesTick' }); }, style: { border: 'none', background: 'transparent', color: 'inherit', textDecoration: 'underline', cursor: 'pointer', fontSize: 12, padding: 0 } }, '重试'),
             )
           : null,
         h('style', { key: 'bt-global-css' }, GLOBAL_CSS),
@@ -15028,12 +15970,12 @@ body[data-ds-dark-theme] .bt-advisor { background:#1b1d22; color:#e4e9f1; border
                     setMobileSidebarOpen(true);
                   },
                 })
-              : state.loading ? null : h('div', { style: S.emptyState },
-                  h('div', { style: S.emptyTitle }, '选择一个单聊或群聊开始对话'),
+              : h('div', { style: S.emptyState, role: state.loading ? 'status' : undefined },
+                  state.loading ? '正在加载 Bot Team…' : '选择一个单聊或群聊开始对话',
                 ),
           ),
           activeGroup
-            ? state.rightPanelCollapsed === true
+            ? !rightPaneVisible
               ? null
               : activeIsDirect
               ? h(DirectPanel, {
@@ -15117,7 +16059,7 @@ body[data-ds-dark-theme] .bt-advisor { background:#1b1d22; color:#e4e9f1; border
                 dispatch({ type: 'chatDisplaySettings', settings });
                 dispatch({ type: 'sidebarShowDirect', showDirect });
                 dispatch({ type: 'flash', message: '设置已保存' });
-                closeDialog();
+                closeDialogFrom(dialog);
               },
             })
           : null,
@@ -15127,11 +16069,11 @@ body[data-ds-dark-theme] .bt-advisor { background:#1b1d22; color:#e4e9f1; border
               folders: state.folders,
               folderId: dialog.folderId || null,
               onClose: closeDialog,
-              onSaved: afterGroupSaved,
+              onSaved: (result) => afterGroupSaved(result, dialog),
             })
           : null,
         dialog && dialog.kind === 'folder'
-          ? h(FolderFormDialog, { folder: dialog.folder || null, onClose: closeDialog, onSaved: afterFolderSaved })
+          ? h(FolderFormDialog, { folder: dialog.folder || null, onClose: closeDialog, onSaved: (result) => afterFolderSaved(result, dialog) })
           : null,
         dialog && dialog.kind === 'bots'
           ? h(BotLibraryDialog, {
@@ -15149,14 +16091,15 @@ body[data-ds-dark-theme] .bt-advisor { background:#1b1d22; color:#e4e9f1; border
               bot: dialog.bot || null,
               modelCatalog: state.modelCatalog,
               onClose: closeDialog,
-              onSaved: afterBotSaved,
+              onCreated: afterBotCreated,
+              onSaved: result => afterBotSaved(result, dialog),
             })
           : null,
         dialog && dialog.kind === 'member' && activeGroup
-          ? h(AddMemberDialog, { group: activeGroup, bots: state.bots, members, onClose: closeDialog, onSaved: afterChange })
+          ? h(AddMemberDialog, { group: activeGroup, bots: state.bots, members, onClose: closeDialog, onSaved: () => afterChangeFrom(dialog) })
           : null,
         dialog && dialog.kind === 'review' && activeGroup
-          ? h(ReviewDialog, { onConversationError: mergeConversationError, target: dialog.target, group: activeGroup, members, bots: state.bots, onClose: closeDialog, onSaved: afterChange })
+          ? h(ReviewDialog, { onConversationError: mergeConversationError, target: dialog.target, group: activeGroup, members, bots: state.bots, onClose: closeDialog, onSaved: () => afterChangeFrom(dialog) })
           : null,
         dialog && dialog.kind === 'discussion' && activeGroup
           ? h(DiscussionDialog, {
@@ -15169,17 +16112,17 @@ body[data-ds-dark-theme] .bt-advisor { background:#1b1d22; color:#e4e9f1; border
               defaultMode: dialog.defaultMode,
               defaultReferences: dialog.defaultReferences,
               onClose: closeDialog,
-              onSaved: result => { if (result?.discussion || result?.discussionId) updateDiscussion(result.discussion || result); afterChange(); },
+              onSaved: result => { if (result?.discussion || result?.discussionId) updateDiscussion(result.discussion || result); afterChangeFrom(dialog); },
             })
           : null,
         dialog?.kind === 'tasks' && activeGroup?.groupId === dialog.groupId
-          ? h(Modal, { title: uiT('群任务'), width: 620, onClose: closeDialog }, renderTasks(true)) : null,
+          ? h(Modal, { title: uiT('群任务'), width: 620, onClose: () => closeDialogFrom(dialog) }, renderTasks(true)) : null,
         dialog && dialog.kind === 'discussion-detail' && activeGroup
           ? h(Modal, { title: dialog.mode === 'debate' ? '辩论详情' : '讨论详情', width: 760, onClose: closeDialog },
               hasCurrentDiscussion && currentDiscussion.discussionId === dialog.discussionId
                 ? h(DiscussionProgress, { key: currentDiscussion.discussionId, contextId: currentDiscussion.discussionId + '-detail', discussion: currentDiscussion, group: activeGroup, members, bots: state.bots, messages, onUpdated: updateDiscussion, onConversationError: mergeConversationError }) : null,
               h(DiscussionResult, { key: dialog.discussionId, discussion: currentDiscussion?.discussionId === dialog.discussionId ? currentDiscussion : null, discussionId: dialog.discussionId, mode: dialog.mode, group: activeGroup, bots: state.bots, deletedMessageIds: state.deletedMessageIdsByGroup[activeGroup.groupId], onUpdated: updateDiscussion, onJumpToMessage: jumpToDiscussionMessage, initiallyExpanded: true })) : null,
-        state.loading ? h('div', { className: 'bt-root', style: { ...S.overlay, position: 'absolute', background: 'var(--bt-loading)' } }, h('div', { style: { fontSize: 13, color: 'var(--bt-text-2)' } }, '加载 Bot Team…')) : null,
+        state.loading ? h('div', { className: 'bt-loading-inline', role: 'status', style: { flex: '0 0 auto', padding: '6px 12px', fontSize: 12, color: 'var(--bt-text-3)' } }, '加载 Bot Team…') : null,
       );
       // Keep the chat mounted so returning restores its draft, scroll and source
       // message. The execution drawer unmounts while this distinct page is open.

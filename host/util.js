@@ -119,9 +119,16 @@ export function recordSchema(label, requiredFields) {
 
 /** In-process SSE fan-out plus last-sequence bookkeeping, one topic per group. */
 export class GroupBus {
-  constructor() {
+  constructor({ bufferSize = 500 } = {}) {
     this.subscribers = new Map();
     this.lastSeq = new Map();
+    // Host-process scoped event sequence (strictly separate from timeline and
+    // native event seq). Cursors wrap the process epoch so a restarted Host can
+    // tell a stale cursor apart from an ordinary gap.
+    this.epoch = newId('evt');
+    this.eventSeq = 0;
+    this.bufferSize = Math.max(50, bufferSize);
+    this.buffer = [];
   }
 
   subscribe(groupId, write) {
@@ -137,19 +144,68 @@ export class GroupBus {
   emit(groupId, frame) {
     // Execution seq belongs to a member's session log, not the group timeline.
     if (frame && frame.type !== 'execution.updated' && typeof frame.seq === 'number') this.lastSeq.set(groupId, frame.seq);
+    const eventSeq = ++this.eventSeq;
+    const cursor = `${this.epoch}:${eventSeq}`;
+    let enriched = frame && typeof frame === 'object'
+      ? { ...frame, eventSeq, cursor, ...(frame.groupId ? {} : { groupId }) }
+      : frame;
+    if (enriched && typeof enriched === 'object') {
+      // Preserve a single snapshot for queued live delivery and replay.
+      try { enriched = structuredClone(enriched); } catch { /* legacy non-record values */ }
+      this.buffer.push({ eventSeq, groupId, frame: enriched });
+      if (this.buffer.length > this.bufferSize) this.buffer.splice(0, this.buffer.length - this.bufferSize);
+    }
     const set = this.subscribers.get(groupId);
-    if (!set) return;
+    if (!set) return enriched;
     for (const write of [...set]) {
       try {
-        write(frame);
+        write(enriched);
       } catch {
         set.delete(write);
       }
     }
+    return enriched;
   }
 
   seqOf(groupId) {
     return this.lastSeq.get(groupId) ?? 0;
+  }
+
+  /** Current global event cursor, including the epoch. */
+  cursor() {
+    return `${this.epoch}:${this.eventSeq}`;
+  }
+
+  /**
+   * Reserve a monotonic cursor for a connection-local frame (hello, resync,
+   * member.status). These frames are not broadcast or buffered, but giving
+   * each one its own eventSeq keeps client de-duplication unambiguous.
+   */
+  issueCursor() {
+    const eventSeq = ++this.eventSeq;
+    return { eventSeq, cursor: `${this.epoch}:${eventSeq}` };
+  }
+
+  /**
+   * Replay missed frames for one group after a client cursor.
+   * Returns { ok:true, frames, cursor } or { ok:false, resync, groups }.
+   */
+  replay(groupId, afterCursor) {
+    const groups = groupId ? [groupId] : [];
+    if (typeof afterCursor !== 'string' || !afterCursor) return { ok: true, frames: [], cursor: this.cursor() };
+    const separator = afterCursor.lastIndexOf(':');
+    if (separator <= 0) return { ok: false, resync: 'cursor-expired', groups };
+    const epoch = afterCursor.slice(0, separator);
+    const seq = Number(afterCursor.slice(separator + 1));
+    if (epoch !== this.epoch) return { ok: false, resync: 'epoch-changed', groups };
+    if (!Number.isSafeInteger(seq) || seq < 0 || seq > this.eventSeq) return { ok: false, resync: 'cursor-expired', groups };
+    if (seq === this.eventSeq) return { ok: true, frames: [], cursor: this.cursor() };
+    const oldest = this.buffer.length ? this.buffer[0].eventSeq : this.eventSeq + 1;
+    if (seq < oldest - 1) return { ok: false, resync: 'cursor-expired', groups };
+    const frames = this.buffer
+      .filter(entry => entry.eventSeq > seq && (!groupId || entry.groupId === groupId))
+      .map(entry => entry.frame);
+    return { ok: true, frames, cursor: this.cursor() };
   }
 
   closeGroup(groupId) {

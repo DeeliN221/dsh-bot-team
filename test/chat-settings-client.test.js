@@ -276,7 +276,7 @@ test('cancel and restore-default preview do not write until Save', () => {
   assert.equal(fixture.saved.length, 0);
 });
 
-test('failed persistence shows an error and retains the draft for retry; busy controls prevent closing', async () => {
+test('failed persistence retains the draft for retry and saving allows closing', async () => {
   let resolveResponse;
   const fixture = dialogFixture({ fetch: () => new Promise(resolve => { resolveResponse = resolve; }) });
   fixture.change('model', 'always');
@@ -284,8 +284,10 @@ test('failed persistence shows an error and retains the draft for retry; busy co
   const busy = fixture.render();
   assert.equal(button(busy, '保存中…').props.disabled, true);
   assert.ok(walk(busy).filter(node => node.props?.['aria-pressed'] !== undefined).every(node => node.props.disabled));
+  assert.notEqual(button(busy, '关闭').props.disabled, true);
   busy.props.onClose();
-  assert.equal(fixture.closed(), 0);
+  assert.equal(fixture.closed(), 1);
+  assert.equal(fixture.requests.length, 1);
   resolveResponse({ json: async () => ({ ok: false, error: { message: 'disk full' } }) });
   await pending;
   assert.match(text(walk(fixture.render()).find(node => node.props?.role === 'alert')), /disk full/);

@@ -98,6 +98,12 @@ export async function openRepository(ctx, logger, openDomain = spec => ctx.stora
     return pending;
   }
 
+  // Message replay locks live in their own namespace so a message can never
+  // invert the lock order used by conversation commits.
+  function serializeMessageRequest(requestId, operation) {
+    return serializeRequest('message:' + requestId, operation);
+  }
+
   function publishGroup(group) {
     group.nextSeq = Math.max(groupNextSeq.get(group.groupId) ?? 0, group.nextSeq ?? 0);
     groupNextSeq.set(group.groupId, group.nextSeq);
@@ -234,6 +240,93 @@ export async function openRepository(ctx, logger, openDomain = spec => ctx.stora
     if (deletedMessageIds.has(messageId)) return Object.assign(new Error('消息已删除'), { code: 'not-found' });
     return null;
   };
+  // Idempotency lookups are scoped to one conversation, and tombstones keep a
+  // deleted requestId from being replayed as a brand-new message. Only request
+  // metadata is retained; message text and attachments are never copied here.
+  const requestMessages = new Map();
+  const persistedTombstones = new Set();
+  const requestKeyOf = (groupId, conversationId, requestId) => `${groupId}\u0000${conversationId}\u0000${requestId}`;
+  const tombstoneMetaKey = (key) => 'message_request_' + digest(key);
+  function removeFromMessageList(groupId, message) {
+    const list = messagesByGroup.get(groupId);
+    if (!list) return;
+    const index = findMessageIndex(list, message);
+    if (index >= 0) list.splice(index, 1);
+    if (list.length === 0) messagesByGroup.delete(groupId);
+  }
+  function findMessageIndex(list, message) {
+    let lo = 0; let hi = list.length;
+    while (lo < hi) {
+      const mid = (lo + hi) >> 1;
+      if (list[mid].seq < message.seq) lo = mid + 1;
+      else hi = mid;
+    }
+    while (lo < list.length && list[lo].seq === message.seq) {
+      if (list[lo].messageId === message.messageId) return lo;
+      lo += 1;
+    }
+    return list.findIndex((item) => item.messageId === message.messageId);
+  }
+  function insertIntoMessageList(message) {
+    const list = messagesByGroup.get(message.groupId) ?? [];
+    let lo = 0; let hi = list.length;
+    while (lo < hi) {
+      const mid = (lo + hi) >> 1;
+      if (list[mid].seq < message.seq) lo = mid + 1;
+      else hi = mid;
+    }
+    while (lo < list.length && list[lo].seq === message.seq) {
+      if (list[lo].messageId === message.messageId) {
+        list[lo] = message;
+        messagesByGroup.set(message.groupId, list);
+        return;
+      }
+      lo += 1;
+    }
+    list.splice(lo, 0, message);
+    messagesByGroup.set(message.groupId, list);
+  }
+  function applyMessage(message) {
+    const previous = messages.get(message.messageId);
+    if (previous?.requestId && previous.conversationId) {
+      const oldKey = requestKeyOf(previous.groupId, previous.conversationId, previous.requestId);
+      const current = requestMessages.get(oldKey);
+      if (current && !current.deleted && current.messageId === previous.messageId) requestMessages.delete(oldKey);
+    }
+    if (previous) removeFromMessageList(previous.groupId, previous);
+    messages.set(message.messageId, message);
+    insertIntoMessageList(message);
+    if (typeof message.requestId === 'string' && message.requestId && message.conversationId) {
+      requestMessages.set(requestKeyOf(message.groupId, message.conversationId, message.requestId), {
+        messageId: message.messageId,
+        digest: message.requestDigest ?? null,
+        deleted: false,
+      });
+    }
+  }
+  async function deleteStoredMessage(message) {
+    const hasRequest = typeof message.requestId === 'string' && message.requestId && message.conversationId;
+    const key = hasRequest ? requestKeyOf(message.groupId, message.conversationId, message.requestId) : null;
+    let entry;
+    if (key) {
+      entry = {
+        groupId: message.groupId,
+        conversationId: message.conversationId,
+        requestId: message.requestId,
+        requestDigest: message.requestDigest ?? null,
+        messageId: message.messageId,
+        deletedAt: now(),
+      };
+      // Write the small receipt first. If message deletion fails, the live
+      // record still wins. A crash after deletion cannot resurrect the request.
+      const storageKey = tombstoneMetaKey(key);
+      await domain.table('meta').put(storageKey, entry);
+      meta.set(storageKey, entry);
+      persistedTombstones.add(key);
+    }
+    await domain.table('messages').delete(message.messageId);
+    if (key) requestMessages.set(key, { messageId: message.messageId, digest: entry.requestDigest, deleted: true });
+  }
 
   for (const [key, value] of domain.table('bots').entries()) bots.set(key, value);
   for (const [key, value] of domain.table('groups').entries()) {
@@ -257,6 +350,13 @@ export async function openRepository(ctx, logger, openDomain = spec => ctx.stora
     const list = messagesByGroup.get(value.groupId) ?? [];
     list.push(value);
     messagesByGroup.set(value.groupId, list);
+    if (typeof value.requestId === 'string' && value.requestId && value.conversationId) {
+      requestMessages.set(requestKeyOf(value.groupId, value.conversationId, value.requestId), {
+        messageId: value.messageId,
+        digest: value.requestDigest ?? null,
+        deleted: false,
+      });
+    }
   }
   for (const list of messagesByGroup.values()) sortBySeq(list);
   for (const [key, value] of domain.table('discussions').entries()) {
@@ -269,7 +369,17 @@ export async function openRepository(ctx, logger, openDomain = spec => ctx.stora
     });
   }
   for (const [key, value] of domain.table('tasks').entries()) tasks.set(key, value);
-  for (const [key, value] of domain.table('meta').entries()) meta.set(key, value);
+  for (const [key, value] of domain.table('meta').entries()) {
+    meta.set(key, value);
+    if (key.startsWith('message_request_') && value && typeof value.requestId === 'string'
+      && typeof value.groupId === 'string' && typeof value.conversationId === 'string') {
+      const requestKey = requestKeyOf(value.groupId, value.conversationId, value.requestId);
+      persistedTombstones.add(requestKey);
+      if (!requestMessages.has(requestKey)) {
+        requestMessages.set(requestKey, { messageId: value.messageId, digest: value.requestDigest ?? null, deleted: true });
+      }
+    }
+  }
   for (const [key, value] of domain.table('conversations').entries()) {
     if (key !== value.conversationId) throw failure('conversation-corrupt', '会话存储键不一致');
     conversations.set(key, Object.freeze(copy(value)));
@@ -483,6 +593,29 @@ export async function openRepository(ctx, logger, openDomain = spec => ctx.stora
     messagesOf(groupId) {
       return [...(messagesByGroup.get(groupId) ?? [])];
     },
+    messagesPage(groupId, { limit = 200, afterSeq, beforeSeq } = {}) {
+      const all = messagesByGroup.get(groupId) ?? [];
+      const upperBound = (list, predicate) => {
+        let lo = 0; let hi = list.length;
+        while (lo < hi) { const mid = (lo + hi) >> 1; if (predicate(list[mid])) lo = mid + 1; else hi = mid; }
+        return lo;
+      };
+      let start = afterSeq === undefined ? 0 : upperBound(all, (message) => message.seq <= afterSeq);
+      let end = beforeSeq === undefined ? all.length : upperBound(all, (message) => message.seq < beforeSeq);
+      if (end < start) end = start;
+      const count = end - start;
+      const hasMore = count > limit;
+      const from = hasMore ? end - limit : start;
+      return { messages: all.slice(from, end), hasMore };
+    },
+    messageRequestOf(groupId, conversationId, requestId) {
+      const entry = requestMessages.get(requestKeyOf(groupId, conversationId, requestId));
+      if (!entry) return undefined;
+      if (entry.deleted) return { deleted: true, messageId: entry.messageId, digest: entry.digest };
+      const message = messages.get(entry.messageId);
+      if (!message) return { deleted: true, messageId: entry.messageId, digest: entry.digest };
+      return { deleted: false, messageId: entry.messageId, digest: entry.digest, message };
+    },
     messagesBetween(groupId, fromSeqExclusive, toSeqInclusive) {
       return (messagesByGroup.get(groupId) ?? []).filter(
         (message) => message.seq > fromSeqExclusive && message.seq <= toSeqInclusive,
@@ -571,18 +704,15 @@ export async function openRepository(ctx, logger, openDomain = spec => ctx.stora
       try { recordConversation(message, messages.get(message.messageId)); }
       catch (error) { return Promise.reject(error); }
       const candidate = copy(message);
-      messages.set(message.messageId, message);
-      const list = messagesByGroup.get(message.groupId) ?? [];
-      const existing = list.findIndex(item => item.messageId === message.messageId);
-      if (existing >= 0) list[existing] = message;
-      else list.push(message);
-      sortBySeq(list);
-      messagesByGroup.set(message.groupId, list);
+      applyMessage(message);
       return enqueue(message.groupId, () => domain.table('messages').put(candidate.messageId, candidate), 'message:' + message.messageId)
         .catch((error) => warn('persist message', error));
     },
     putMessage(message) {
       return repo.putMessageStrict(message, { trackFailure: true }).catch((error) => warn('persist message', error));
+    },
+    serializeMessageRequest(requestId, operation) {
+      return serializeMessageRequest(requestId, operation);
     },
     // Execution references must be durable before a prompt enters the agent inbox.
     // Unlike putMessage, this path lets the caller fail closed on storage errors.
@@ -594,13 +724,7 @@ export async function openRepository(ctx, logger, openDomain = spec => ctx.stora
       catch (error) { return Promise.reject(error); }
       return enqueue(candidate.groupId, async () => {
         await domain.table('messages').put(candidate.messageId, candidate);
-        messages.set(candidate.messageId, candidate);
-        const list = messagesByGroup.get(candidate.groupId) ?? [];
-        const index = list.findIndex(item => item.messageId === candidate.messageId);
-        if (index >= 0) list[index] = candidate;
-        else list.push(candidate);
-        sortBySeq(list);
-        messagesByGroup.set(candidate.groupId, list);
+        applyMessage(candidate);
         failedWrites.get(candidate.groupId)?.delete('message:' + candidate.messageId);
         return candidate;
       }, trackFailure ? 'message:' + candidate.messageId : undefined);
@@ -614,13 +738,12 @@ export async function openRepository(ctx, logger, openDomain = spec => ctx.stora
       deletingMessageIds.add(messageId);
       try {
         // The domain write chain orders this after any already-submitted puts.
-        await enqueue(message.groupId, () => domain.table('messages').delete(messageId));
+        await enqueue(message.groupId, () => deleteStoredMessage(message));
         failedWrites.get(message.groupId)?.delete('message:' + messageId);
         deletedMessageIds.add(messageId);
+        const latest = messages.get(messageId);
         messages.delete(messageId);
-        const list = messagesByGroup.get(message.groupId) ?? [];
-        const index = list.findIndex((candidate) => candidate.messageId === messageId);
-        if (index >= 0) list.splice(index, 1);
+        if (latest) removeFromMessageList(latest.groupId, latest);
         return true;
       } finally {
         deletingMessageIds.delete(messageId);
@@ -630,10 +753,8 @@ export async function openRepository(ctx, logger, openDomain = spec => ctx.stora
       const message = messages.get(messageId);
       if (!message) return false;
       messages.delete(messageId);
-      const list = messagesByGroup.get(message.groupId) ?? [];
-      const index = list.findIndex((candidate) => candidate.messageId === messageId);
-      if (index >= 0) list.splice(index, 1);
-      await enqueue(message.groupId, () => domain.table('messages').delete(messageId), 'message:' + messageId).catch((error) => warn('delete message', error));
+      removeFromMessageList(message.groupId, message);
+      await enqueue(message.groupId, () => deleteStoredMessage(message), 'message:' + messageId).catch((error) => warn('delete message', error));
       return true;
     },
 
@@ -685,6 +806,23 @@ export async function openRepository(ctx, logger, openDomain = spec => ctx.stora
         for (const conversation of [...conversations.values()].filter(item => item.groupId === groupId)) {
           await domain.table('conversations').delete(conversation.conversationId);
           conversations.delete(conversation.conversationId);
+        }
+        for (const message of [...(messagesByGroup.get(groupId) ?? [])]) {
+          await domain.table('messages').delete(message.messageId);
+          messages.delete(message.messageId);
+          deletedMessageIds.add(message.messageId);
+        }
+        messagesByGroup.delete(groupId);
+        const prefix = groupId + '\u0000';
+        for (const requestKey of [...requestMessages.keys()]) {
+          if (!requestKey.startsWith(prefix)) continue;
+          if (persistedTombstones.has(requestKey)) {
+            const storageKey = tombstoneMetaKey(requestKey);
+            await domain.table('meta').delete(storageKey);
+            meta.delete(storageKey);
+            persistedTombstones.delete(requestKey);
+          }
+          requestMessages.delete(requestKey);
         }
       });
     },

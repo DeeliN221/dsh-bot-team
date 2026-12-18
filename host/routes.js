@@ -96,7 +96,7 @@ export function registerRoutes(ctx, service) {
     path: ROUTES.health,
     methods: ['GET'],
     requestBody: 'buffered',
-    fetch: () => service.handleHealth(),
+    fetch: (request) => service.handleHealth(request),
   });
   register({
     path: ROUTES.file,

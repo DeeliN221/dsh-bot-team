@@ -230,7 +230,7 @@ for (const missedEvent of [false, true]) {
   });
 }
 
-test('history reload distinguishes deletion from an older page and preserves messages arriving during the request', () => {
+test('history reload distinguishes deletion from an older page and preserves loaded older pages and messages arriving during the request', () => {
   const client = loadClient();
   const older = messageOf({ messageId: 'older', seq: 1 });
   const removed = messageOf({ messageId: 'removed', seq: 3 });
@@ -238,7 +238,7 @@ test('history reload distinguishes deletion from an older page and preserves mes
   const arrived = messageOf({ messageId: 'arrived', seq: 4 });
   const state = chatState('group', [older, kept, removed, arrived]);
   const next = client.reducer(state, { type: 'messages', groupId: 'g1', messages: [kept], hasMore: true, knownMessages: [older, kept, removed] });
-  assert.deepEqual(ids(next.messagesByGroup.g1), ['kept', 'arrived']);
+  assert.deepEqual(ids(next.messagesByGroup.g1), ['older', 'kept', 'arrived']);
   assert.equal(next.deletedMessageIdsByGroup.g1.removed, true);
   assert.equal(next.deletedMessageIdsByGroup.g1.older, undefined);
   assert.equal(next.deletedMessageIdsByGroup.g1.arrived, undefined);

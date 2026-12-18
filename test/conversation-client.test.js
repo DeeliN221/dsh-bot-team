@@ -185,6 +185,49 @@ test('late send response does not clear edits, a newly selected reply or another
   c.props.group = group(1, 'g2'); c.settle(); assert.equal(c.input().props.value, 'other chat'); c.local.unmount();
 });
 
+test('a pending send in one chat does not block another chat and its late ACK leaves drafts alone', async () => {
+  const wait = deferred();
+  const c = composer({ fetchAction: body => body.payload.groupId === 'g1'
+    ? wait.promise
+    : Response.json({ ok: true, result: { message: message(7, 1, { messageId: 'm7', groupId: 'g2', conversationId: 'g2-c1' }) } }) });
+  c.type('first chat'); c.key();
+  assert.equal(c.requests.length, 1);
+  const requestId = c.requests[0].payload.requestId;
+  assert.match(requestId, /^send-/);
+  assert.equal(c.input().props.value, '');
+  const firstPending = c.events.find(event => event.type === 'messagePosted').message;
+  assert.equal(firstPending.clientPending, true);
+  assert.equal(firstPending.requestId, requestId);
+  assert.equal(firstPending.status, 'pending');
+  c.type('draft while pending');
+  assert.equal(button(c.render(), '发送中…').props.disabled, true);
+  c.props.group = group(1, 'g2'); c.settle();
+  c.type('second chat'); c.key(); await tick();
+  assert.equal(c.requests.length, 2);
+  assert.equal(c.requests[1].payload.groupId, 'g2');
+  assert.equal(c.input().props.value, '');
+  c.type('can still type'); assert.equal(button(c.render(), '发送').props.disabled, false);
+  c.props.group = group(); c.settle();
+  assert.equal(c.input().props.value, 'draft while pending');
+  assert.equal(button(c.render(), '发送中…').props.disabled, true);
+  c.props.replyTarget = message(4); c.settle();
+  c.type('edited while pending');
+  const clearedBeforeAck = c.cleared.length;
+  wait.resolve(Response.json({ ok: true, result: { message: message(3, 1, { messageId: 'm3', requestId, text: 'first chat' }) } }));
+  await tick(); c.settle();
+  assert.equal(c.input().props.value, 'edited while pending');
+  assert.equal(c.cleared.length, clearedBeforeAck);
+  assert.equal(c.props.replyTarget.messageId, 'm4');
+  const ack = c.events.filter(event => event.type === 'messagePosted').at(-1);
+  assert.equal(ack.replaceMessageId, firstPending.messageId);
+  assert.equal(ack.message.messageId, 'm3');
+  assert.equal(ack.message.requestId, requestId);
+  assert.equal(button(c.render(), '发送').props.disabled, false);
+  c.props.group = group(1, 'g2'); c.settle();
+  assert.equal(c.input().props.value, 'can still type');
+  c.local.unmount();
+});
+
 test('remote segment changes preserve drafts until explicit adoption and clear only reply auto mentions', async () => {
   const members = [{ membershipId: 'mem1', groupId: 'g1', botId: 'b1', enabled: true }], bots = [{ botId: 'b1', name: 'Timi' }];
   const c = composer({ props: { members, bots } }); c.type('work @Manual');
@@ -210,6 +253,9 @@ test('stale API errors merge authoritative metadata, preserve the draft and neve
   const c = composer({ fetchAction: () => Response.json({ ok: false, error: { code: 'stale-conversation', message: 'Changed remotely', details: metadata(2) } }, { status: 409 }) });
   c.type('keep me'); c.key(); await tick();
   assert.equal(c.requests.length, 1); assert.equal(c.input().props.value, 'keep me');
+  assert.ok(c.events.some(event => event.type === 'messagePosted' && event.message.clientPending));
+  assert.ok(c.events.some(event => event.type === 'pendingMessageRemoved' && event.messageId.startsWith('pending-send-')));
+  assert.equal(c.events.filter(event => event.type === 'messagePosted').length, 1);
   assert.ok(c.events.some(event => event.type === 'conversationState' && event.data.currentConversationId === 'g1-c2'));
   c.local.unmount();
 });
@@ -517,4 +563,50 @@ test('PDF export renders ordered conversation headers, empty segments and trunca
   assert.match(content, /Conversation 1/); assert.match(content, /Conversation 2/); assert.match(content, /Conversation 3/);
   assert.ok(content.indexOf('Conversation 1') < content.indexOf('message 1')); assert.ok(content.indexOf('message 1') < content.indexOf('Conversation 2'));
   assert.match(content, /No messages in this conversation/); assert.match(content, /Incomplete export/);
+});
+
+test('optimistic rows survive GET races and reconcile with ACK, SSE or history by requestId', () => {
+  const local = loadClient(); let state = fixture(local);
+  const find = () => plain(state.messagesByGroup.g1);
+  state = local.reducer(state, { type: 'messages', groupId: 'g1', messages: [message(1)], hasMore: true });
+  const pending = { ...message(2), messageId: 'pending-r1', seq: 1.5, status: 'pending', clientPending: true, requestId: 'r1' };
+  state = local.reducer(state, { type: 'messagePosted', groupId: 'g1', message: pending });
+  assert.deepEqual(find().map(item => item.messageId), ['m1', 'pending-r1']);
+  state = local.reducer(state, { type: 'messages', groupId: 'g1', messages: [message(1)], hasMore: true, knownMessages: [message(1), pending] });
+  assert.deepEqual(find().map(item => item.messageId), ['m1', 'pending-r1']);
+  assert.equal(state.deletedMessageIdsByGroup?.g1?.['pending-r1'], undefined);
+  state = local.reducer(state, { type: 'sse', frame: { type: 'message.added', groupId: 'g1', message: message(2, 1, { requestId: 'r1' }) } });
+  assert.deepEqual(find().map(item => item.messageId), ['m1', 'm2']);
+  const pendingTwo = { ...pending, messageId: 'pending-r2', requestId: 'r2' };
+  state = local.reducer(state, { type: 'messagePosted', groupId: 'g1', message: pendingTwo });
+  assert.deepEqual(find().map(item => item.messageId), ['m1', 'm2', 'pending-r2']);
+  state = local.reducer(state, { type: 'messages', groupId: 'g1', messages: [message(1), message(3, 1, { requestId: 'r2' })], hasMore: true, knownMessages: [message(1), message(2), pendingTwo] });
+  assert.deepEqual(find().map(item => item.messageId), ['m1', 'm3']);
+  const pendingThree = { ...pending, messageId: 'pending-r3', requestId: 'r3', seq: 1.5 };
+  state = local.reducer(state, { type: 'messagePosted', groupId: 'g1', message: pendingThree });
+  state = local.reducer(state, { type: 'messagePosted', groupId: 'g1', message: message(4, 1, { requestId: 'r3' }), replaceMessageId: 'pending-r3' });
+  assert.deepEqual(find().map(item => item.messageId), ['m1', 'm3', 'm4']);
+});
+
+test('an uncertain send retains its pending row and retries the original request without changing the next draft', async () => {
+  let attempts = 0;
+  const c = composer({ fetchAction: body => ++attempts === 1
+    ? Promise.reject(new Error('connection lost'))
+    : Response.json({ ok: true, result: { message: message(1, 1, { requestId: body.payload.requestId, text: body.payload.text }) } }) });
+  try {
+    c.props.state = { ...c.props.state, capabilities: { ...c.props.state.capabilities, sendIdempotency: true } };
+    c.type('first'); c.key(); await tick(); c.settle();
+    assert.equal(c.requests.length, 1);
+    assert.equal(c.input().props.value, '');
+    assert.ok(c.events.some(event => event.message?.clientPending));
+    assert.equal(c.events.some(event => event.type === 'pendingMessageRemoved'), false);
+    c.type('next draft');
+    const retry = button(c.render(), '重新确认发送');
+    assert.ok(retry && !retry.props.disabled);
+    retry.props.onClick(); await tick(); c.settle();
+    assert.deepEqual(c.requests[1], c.requests[0]);
+    assert.equal(c.input().props.value, 'next draft');
+    assert.equal(button(c.render(), '重新确认发送'), undefined);
+    assert.ok(c.events.some(event => event.message?.requestId === c.requests[0].payload.requestId && !event.message.clientPending));
+  } finally { c.local.unmount(); }
 });

@@ -89,9 +89,13 @@ test('sidebar reads visible chat fields without inspecting history, sessions or 
   assert.equal(data.ok, true);
   assert.equal(data.config.defaultLanding, service.config.defaultLanding);
   assert.equal(data.capabilities.advisorWorkspace, true);
-  assert.equal(data.members, undefined);
+  assert.ok(Array.isArray(data.members));
+  const member = data.members.find(item => item.botId === bot.botId);
+  assert.equal(member.membershipId, service.repo.membersOf(group.groupId)[0].membershipId);
+  assert.equal(typeof member.running, 'boolean');
+  assert.ok('currentSessionId' in member);
   assert.equal(data.bots[0].name, bot.name);
-  assert.equal(data.bots[0].model, undefined);
+  assert.equal(data.bots[0].model, bot.model);
   assert.equal(data.advisorWorkspacePath, undefined, 'the sidebar list stays limited to visible chat fields');
   const direct = data.groups.find(g => g.groupId === group.groupId);
   assert.equal(direct.botId, bot.botId);

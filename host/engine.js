@@ -25,6 +25,7 @@ import {
 import { constants } from 'node:fs';
 import { open, realpath } from 'node:fs/promises';
 import path from 'node:path';
+import { createHash } from 'node:crypto';
 import { newId, now, withTimeout } from './util.js';
 import { DiscussionRunner } from './discussion-runner.js';
 import { isDiscussionActive } from './discussion-flow.js';
@@ -103,7 +104,7 @@ function stepPhases(message) {
 }
 
 export class Engine {
-  constructor({ ctx, repo, pool, personas, bus, config, logger, quotaGuard, taskHook, taskAgreement, workspaceGuard, assertAdmission, discussionGuard }) {
+  constructor({ ctx, repo, pool, personas, bus, config, logger, quotaGuard, messageWriteHook, taskHook, taskAgreement, workspaceGuard, assertAdmission, discussionGuard }) {
     this.ctx = ctx;
     this.repo = repo;
     this.pool = pool;
@@ -112,6 +113,7 @@ export class Engine {
     this.config = config;
     this.logger = logger;
     this.quotaGuard = quotaGuard || (() => ({ ok: true }));
+    this.messageWriteHook = typeof messageWriteHook === 'function' ? messageWriteHook : null;
     this.taskAgreement = taskAgreement;
     this.taskHook = taskHook || (() => {});
     this.workspaceGuard = workspaceGuard || (() => {});
@@ -371,10 +373,13 @@ export class Engine {
       model: fields.model ?? null,
       reasoningEffort: fields.reasoningEffort ?? null,
       meta: fields.meta ?? null,
+      ...(fields.requestId !== undefined ? { requestId: fields.requestId } : {}),
+      ...(fields.requestDigest !== undefined ? { requestDigest: fields.requestDigest } : {}),
+      ...(Array.isArray(fields.accepted) ? { accepted: [...fields.accepted] } : {}),
       createdAt: now(),
       updatedAt: now(),
     };
-    this.repo.appendMessage(message);
+    if (!options.deferPersist) this.repo.appendMessage(message);
     return message;
   }
 
@@ -673,7 +678,9 @@ export class Engine {
     return targets;
   }
 
-  postHumanMessage({ groupId, text, mentions = [], author, replyTo, attachments, humanInput = true, expectedConversationId }) {
+  postHumanMessage(input) {
+    if (input.requestId !== undefined) return this.postHumanMessageIdempotent(input);
+    const { groupId, text, mentions = [], author, replyTo, attachments, humanInput = true, expectedConversationId } = input;
     const conversationId = this.admitConversation(groupId, expectedConversationId);
     const group = this.repo.getGroup(groupId);
     if (!group) throw new Error('group ' + groupId + ' does not exist');
@@ -686,6 +693,9 @@ export class Engine {
     if (inputSize > (this.config.maxMessageChars || 40000)) {
       throw Object.assign(new Error('消息与引用内容超过输入大小上限，请减少内容后重试'), { code: 'invalid-input' });
     }
+    const targets = this.dispatchTargets(groupId, mentions);
+    // Reject before persisting, allocating a sequence or announcing the message.
+    if (targets.length > 0) this.assertQuota(groupId);
     const replyToId = quote?.messageId || null;
     const message = this.createMessage({
       groupId,
@@ -700,8 +710,6 @@ export class Engine {
     });
     this.bus.emit(groupId, { type: 'message.added', message });
 
-    const targets = this.dispatchTargets(groupId, mentions);
-    if (targets.length > 0) this.assertQuota(groupId);
     for (const member of targets) {
       this.queue.push({
         jobId: newId('job'),
@@ -717,6 +725,110 @@ export class Engine {
     }
     for (const member of targets) this.pump(groupId);
     return { message, accepted: targets.map((member) => member.membershipId) };
+  }
+
+  async postHumanMessageIdempotent(input) {
+    const { groupId, text, mentions = [], author, replyTo, attachments, humanInput = true, expectedConversationId } = input;
+    if (typeof input.requestId !== 'string' || !input.requestId.trim() || input.requestId.length > 200) {
+      throw Object.assign(new Error('消息 requestId 无效'), { code: 'invalid-input' });
+    }
+    const requestId = input.requestId.trim();
+    return this.repo.serializeMessageRequest(requestId, async () => {
+      const conversationId = this.admitConversation(groupId, expectedConversationId);
+      const group = this.repo.getGroup(groupId);
+      if (!group) throw Object.assign(new Error('group ' + groupId + ' does not exist'), { code: 'not-found' });
+      const command = String(text || '').trim();
+      if (command === '/new') throw Object.assign(new Error('请使用新建会话管理操作'), { code: 'command-required' });
+      if (/^\/new\s/.test(command)) throw Object.assign(new Error('/new 不接受参数'), { code: 'invalid-command' });
+      const digest = typeof input.requestDigest === 'string' && input.requestDigest
+        ? input.requestDigest
+        : createHash('sha256').update(JSON.stringify({
+          groupId, conversationId, text: String(text ?? ''),
+          mentions: Array.isArray(mentions) ? mentions : [],
+          replyTo: replyTo ?? null,
+          attachments: Array.isArray(attachments) ? attachments : [],
+        })).digest('hex');
+      const indexed = typeof this.repo.messageRequestOf === 'function'
+        ? this.repo.messageRequestOf(groupId, conversationId, requestId)
+        : undefined;
+      if (indexed?.deleted) {
+        throw Object.assign(new Error('同一 requestId 的消息已删除'), { code: 'conflict' });
+      }
+      const existing = indexed
+        ? (indexed.message ?? (indexed.messageId ? this.repo.getMessage(indexed.messageId) : undefined))
+        : this.repo.messagesOf(groupId).find((message) =>
+          message.groupId === groupId && message.conversationId === conversationId &&
+          message.requestId === requestId && message.requestDigest === digest);
+      if (existing && existing.requestDigest === digest) {
+        return {
+          message: existing,
+          accepted: Array.isArray(existing.accepted) ? [...existing.accepted] : [],
+          duplicate: true,
+          requestId,
+        };
+      }
+      const conflicting = indexed
+        ? existing
+        : this.repo.messagesOf(groupId).find((message) =>
+          message.groupId === groupId && message.conversationId === conversationId &&
+          message.requestId === requestId);
+      if (conflicting) throw Object.assign(new Error('同一 requestId 的消息内容不一致'), { code: 'conflict' });
+      const quote = this.captureQuote(groupId, replyTo);
+      const quoteSize = quote ? quote.text.length + JSON.stringify(quote.author).length + JSON.stringify(quote.attachments).length : 0;
+      const inputSize = String(text || '').length + quoteSize + (attachments?.length ? JSON.stringify(attachments).length : 0);
+      if (inputSize > (this.config.maxMessageChars || 40000)) {
+        throw Object.assign(new Error('消息与引用内容超过输入大小上限，请减少内容后重试'), { code: 'invalid-input' });
+      }
+      const targets = this.dispatchTargets(groupId, mentions);
+      // Reject before persisting, allocating a sequence or announcing the message.
+      if (targets.length > 0) this.assertQuota(groupId);
+      const accepted = targets.map((member) => member.membershipId);
+      const replyToId = quote?.messageId || null;
+      const message = this.createMessage({
+        groupId,
+        author: author || { type: 'human', name: '用户' },
+        text,
+        mentions,
+        attachments,
+        replyTo: replyToId,
+        conversationId,
+        quote,
+        status: 'done',
+        requestId,
+        requestDigest: digest,
+        accepted,
+      }, { deferPersist: true });
+      // A stop or member removal can arrive while the user message is being
+      // persisted. Track that admission until its targets have entered the queue.
+      const pending = { groupId, messageTargets: new Set(accepted) };
+      this.pendingWork.add(pending);
+      try {
+        const saved = await this.repo.putMessageStrict(message);
+        if (this.repo.getGroup(groupId)) this.bus.emit(groupId, { type: 'message.added', message: saved });
+        if (!this.disposed && this.isCurrentRecord(saved)) {
+          for (const membershipId of pending.messageTargets) {
+            const member = this.repo.getMember(membershipId);
+            if (!member || member.groupId !== groupId) continue;
+            this.queue.push({
+              jobId: newId('job'),
+              groupId,
+              conversationId,
+              membershipId,
+              triggerSeq: saved.seq,
+              triggerMessageId: saved.messageId,
+              kind: 'chat',
+              humanInput,
+              state: 'queued',
+            });
+          }
+          if (pending.messageTargets.size > 0) this.pump(groupId);
+        }
+        return { message: saved, accepted, duplicate: false, requestId };
+      } finally {
+        this.pendingWork.delete(pending);
+        this.checkIdle(groupId);
+      }
+    });
   }
 
   pump(groupId) {
@@ -1799,6 +1911,7 @@ export class Engine {
       return undefined;
     }
     if (message) {
+      const previousUsage = message.usage ?? null;
       message.text = text;
       message.status = status;
       message.error = error ?? null;
@@ -1817,6 +1930,13 @@ export class Engine {
       }
       if (Object.keys(meta).length > 0) message.meta = meta;
       message.updatedAt = now();
+      if (this.messageWriteHook) {
+        try { this.messageWriteHook(job.groupId, message, previousUsage); }
+        catch (hookError) { this.logger?.warn?.(`bot-team: usage hook failed: ${String(hookError?.message || hookError)}`); }
+      } else {
+        try { this.quotaGuard(job.groupId, { invalidate: true }); } catch {}
+        try { this.quotaGuard.invalidate?.(job.groupId); } catch {}
+      }
       if (job.stepId) {
         const saved = Promise.resolve(this.repo.putMessageStrict(message)).catch(saveError => {
           job.discussionPersistenceError = String(saveError?.message || saveError);
@@ -2436,6 +2556,9 @@ export class Engine {
     const affected = new Set([job?.groupId, ...this.queue.filter(item => item.membershipId === membershipId).map(item => item.groupId)].filter(Boolean));
     for (const groupId of affected) this.pumpBlocks.add(groupId);
     let stopped = 0;
+    for (const pending of this.pendingWork) {
+      if (pending.messageTargets?.delete(membershipId)) stopped += 1;
+    }
     const discussions = new Set([job?.discussionId, ...this.queue.filter(item => item.membershipId === membershipId).map(item => item.discussionId)].filter(Boolean));
     for (const id of discussions) {
       const discussion = this.repo.getDiscussion(id);
@@ -2456,6 +2579,11 @@ export class Engine {
   stopGroup(groupId) {
     this.pumpBlocks.add(groupId);
     let stopped = 0;
+    for (const pending of this.pendingWork) {
+      if (pending.groupId !== groupId || !pending.messageTargets) continue;
+      stopped += pending.messageTargets.size;
+      pending.messageTargets.clear();
+    }
     // Close all discussion schedulers before clearing queues or cancelling jobs.
     for (const discussion of this.repo.discussionsOf(groupId)) {
       if (!isDiscussionActive(discussion) || !this.isCurrentRecord(discussion, groupId)) continue;

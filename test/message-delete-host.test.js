@@ -156,9 +156,12 @@ for (const groupId of ['direct', 'group']) {
         assert.equal(f.domain.records('messages').has(message.messageId), false);
         assert.deepEqual(f.repo.messagesOf(groupId), [previous]);
         assert.deepEqual(f.repo.getMessage(other.messageId), other);
-        assert.deepEqual(frames, [
+        assert.equal(frames.length, 2);
+        assert.ok(frames[0].eventSeq < frames[1].eventSeq);
+        assert.equal(frames[0].cursor.split(':')[0], frames[1].cursor.split(':')[0]);
+        assert.deepEqual(frames.map(({ eventSeq, cursor, ...frame }) => frame), [
           { type: 'message.deleted', groupId, messageId: message.messageId },
-          { type: 'group.updated', group: before },
+          { type: 'group.updated', groupId, group: before },
         ]);
         assert.deepEqual(unrelatedFrames, []);
         assert.deepEqual(f.domain.writes.slice(writes), [{ operation: 'delete', table: 'messages', key: message.messageId }]);
@@ -437,6 +440,9 @@ test('a final write already submitted to storage settles before the durable dele
   release.resolve();
   await saving;
   await deleting;
+  assert.equal(f.repo.getMessage(message.messageId), undefined);
+  assert.ok(!f.repo.messagesOf(message.groupId).some(item => item.messageId === message.messageId));
+  assert.notEqual(f.repo.lastMessageOf(message.groupId)?.messageId, message.messageId);
   assert.equal(f.domain.records('messages').has(message.messageId), false);
   assert.equal((await f.reopen()).getMessage(message.messageId), undefined);
 });
@@ -484,10 +490,34 @@ test('message.deleted and group.updated travel through the existing SSE stream a
     const data = chunk.split('\n').find(line => line.startsWith('data: '));
     return JSON.parse(data.slice(6));
   };
-  assert.equal((await readFrame()).type, 'hello');
+  const hello = await readFrame();
+  assert.equal(hello.type, 'hello');
   assert.equal((await readFrame()).type, 'member.status');
   assert.equal((await deleteHttp(f, { groupId: 'group', messageId: message.messageId })).status, 200);
-  assert.deepEqual(await readFrame(), { type: 'message.deleted', groupId: 'group', messageId: message.messageId });
+  const { eventSeq, cursor, ...deleted } = await readFrame();
+  assert.deepEqual(deleted, { type: 'message.deleted', groupId: 'group', messageId: message.messageId });
+  assert.ok(eventSeq > hello.eventSeq);
+  assert.equal(cursor, `${hello.epoch}:${eventSeq}`);
   assert.equal((await readFrame()).type, 'group.updated');
   assert.equal(f.repo.getMessage(message.messageId), undefined);
+});
+
+test('event replay preserves snapshots, group scope, and cursor expiry', () => {
+  const bus = new GroupBus({ bufferSize: 50 });
+  const start = bus.cursor();
+  const message = { messageId: 'm1', text: 'initial', status: 'pending' };
+  bus.emit('g1', { type: 'message.added', message });
+  message.text = 'complete';
+  message.status = 'done';
+  bus.emit('g2', { type: 'message.added', message: { messageId: 'other' } });
+  bus.emit('g1', { type: 'message.updated', message });
+  const replay = bus.replay('g1', start);
+  assert.ok(replay.ok);
+  assert.deepEqual(replay.frames.map(frame => frame.message.text), ['initial', 'complete']);
+  assert.ok(replay.frames[0].eventSeq < replay.frames[1].eventSeq);
+  bus.emit('g1', { type: 'message.deleted', messageId: 'm1' });
+  assert.equal(bus.replay('g1', replay.cursor).frames[0].type, 'message.deleted');
+  assert.equal(new GroupBus().replay('g1', start).resync, 'epoch-changed');
+  for (let i = 0; i < 51; i++) bus.emit('g1', { type: 'member.status', status: 'idle' });
+  assert.equal(bus.replay('g1', start).resync, 'cursor-expired');
 });
