@@ -2,7 +2,7 @@
 
 > 把 DeepSeek Harness 变成一间「Bot 公司」：每个 Bot 都是真实的 Agent，有独立会话、模型、人格和全套工具。你可以像用 IM 一样单聊、拉群、`@` 派活、评审、讨论、建任务。
 
-`版本 1.3.0` · `MIT` · `DSH 0.2.1-rc.x` · `npm dsh-bot-team`
+`版本 1.3.0` · [许可](#license) · `DSH 0.2.1-rc.x` · `npm dsh-bot-team`
 
 
 *当前客户端的真实 React 浏览器截图，使用隔离的模拟 API 数据。*
@@ -197,7 +197,8 @@ cordis.patch.yml   插件与 Bot 工具预设
 package.json       包元数据、依赖与验证命令
 README.md          项目入口与开发说明
 CHANGELOG.md       各版本修改记录
-LICENSE            MIT 许可证
+LICENSE            上游 MIT 许可证
+LICENSE-MITNC      本分支自有改动的许可证
 ```
 
 仓库根目录同时是 npm 包根目录；开发、测试与打包命令均在这里运行。安装已有源码时直接选择包含 `package.json` 的仓库目录。
@@ -247,7 +248,7 @@ npm pack --dry-run   # 查看真正会被发布的文件
 
 ## License
 
-MIT © [shper](https://github.com/shper)
+[shper](https://github.com/shper) 的上游项目沿用 [MIT 许可证](LICENSE)。DeeliN221 持有版权的原创改动采用 [MITNC-1.0](LICENSE-MITNC)。
 
 ## English
 
@@ -264,4 +265,4 @@ dsh plugin --profile <profile> add dsh-bot-team@1.3.0
 
 `1.3.0` is the current source version; these npm installation examples apply once that version is published. Use a local directory to install the source before publication.
 
-Requires DSH `0.2.1-rc.x`. The UI follows DSH's zh/en language setting, and group timelines export to Markdown, HTML, or a paginated PDF with selectable text. MIT licensed.
+Requires DSH `0.2.1-rc.x`. The UI follows DSH's zh/en language setting, and group timelines export to Markdown, HTML, or a paginated PDF with selectable text. The upstream plugin by shper remains under [MIT](LICENSE). [MITNC-1.0](LICENSE-MITNC) applies only to original contributions whose copyright belongs to DeeliN221.

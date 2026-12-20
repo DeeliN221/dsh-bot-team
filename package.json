@@ -18,6 +18,7 @@
     "locale/*.json",
     "icon.svg",
     "LICENSE",
+    "LICENSE-MITNC",
     "README.md",
     "CHANGELOG.md"
   ],
@@ -60,7 +61,7 @@
     "url": "https://github.com/shper/dsh-bot-team/issues"
   },
   "author": "shper",
-  "license": "MIT",
+  "license": "SEE LICENSE IN LICENSE-MITNC",
   "publishConfig": {
     "access": "public"
   },
